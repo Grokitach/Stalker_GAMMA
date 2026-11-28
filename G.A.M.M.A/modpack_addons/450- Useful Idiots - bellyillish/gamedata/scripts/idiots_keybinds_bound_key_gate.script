@@ -1,0 +1,97 @@
+-- Passes key events to idiots_keybinds only when they can trigger an idiots action
+-- Held keys otherwise run 59 companion scans and MCM reads every frame
+
+local originalEvent
+local originalCheck
+local boundKeys
+local holdKeys
+local actionKeys
+
+local function buildKeys()
+  boundKeys  = {}
+  holdKeys   = {}
+  actionKeys = {}
+
+  for _, tab in ipairs(idiots_mcm.mcmGetOptions().gr) do
+    if tab.id == "keybinds" then
+      for _, group in ipairs(tab.gr) do
+        actionKeys[group.id] = {}
+
+        for _, field in ipairs(group.gr) do
+          if field.type == "key_bind" then
+            local path = "idiots/keybinds/" .. group.id .. "/"
+            local key  = ui_mcm.get(path .. field.id)
+            if key and key > 0 then
+              boundKeys[key] = true
+              actionKeys[group.id][(field.id:gsub("_key$", ""))] = key
+              if ui_mcm.get(path .. (field.id:gsub("_key$", "_mode"))) == 2 then
+                holdKeys[key] = true
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Hold events only trigger hold mode bindings, so other bound keys skip them
+local function isBoundKey(event, dik)
+  if not boundKeys then
+    buildKeys()
+  end
+
+  if event == "hold" then
+    return holdKeys[dik] == true
+  end
+  return boundKeys[dik] == true
+end
+
+local function gatedKeybindEvent(event, dik)
+  if isBoundKey(event, dik) then
+    return originalEvent(event, dik)
+  end
+end
+
+-- Rejects an action whose key differs before checkKeybind scans companions and reads MCM
+local function keyFirstCheckKeybind(event, dik, group, action)
+  if not actionKeys then
+    buildKeys()
+  end
+
+  local keys = actionKeys[group]
+  if not (keys and keys[action] == dik) then
+    return false
+  end
+  return originalCheck(event, dik, group, action)
+end
+
+local function clearBoundKeys()
+  boundKeys  = nil
+  holdKeys   = nil
+  actionKeys = nil
+end
+
+-- The key callbacks and onKeybindEvent look up these functions on the module per call, so load order does not matter
+function on_game_start()
+  clearBoundKeys()
+
+  if originalEvent then
+    return
+  end
+
+  -- An update that drops onKeybindEvent leaves the gate off
+  originalEvent = idiots_keybinds.onKeybindEvent
+  if not originalEvent then
+    return
+  end
+
+  idiots_keybinds.onKeybindEvent = gatedKeybindEvent
+
+  originalCheck = idiots_keybinds.checkKeybind
+  if originalCheck then
+    idiots_keybinds.checkKeybind = keyFirstCheckKeybind
+  end
+
+  RegisterScriptCallback("on_option_change", clearBoundKeys)
+end
