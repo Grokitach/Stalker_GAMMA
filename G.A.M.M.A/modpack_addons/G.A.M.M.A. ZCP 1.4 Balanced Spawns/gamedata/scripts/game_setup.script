@@ -314,9 +314,16 @@ end
 function bar_medic_remove_stuff()
 	if not alife_storage_manager.get_state().duty_medic_fix then
 		alife_storage_manager.get_state().duty_medic_fix = true
-		for i=1,65534 do
+		-- releases run after the walk so the engine map is not touched mid-iteration
+		local ids = {}
+		alife():iterate_objects(function(se)
+			if se.id ~= 0 and (se:name() == 'bar_physic_object_mlr_0002' or se:name() == 'bar_physic_object_mlr_0003') then
+				ids[#ids + 1] = se.id
+			end
+		end)
+		for _, i in ipairs(ids) do
 			local se = alife():object(i)
-			if se and (se:name() == 'bar_physic_object_mlr_0002' or se:name() == 'bar_physic_object_mlr_0003') then
+			if se then
 				alife():release(se)
 			end
 		end
@@ -329,9 +336,16 @@ end
 function darkscape_remove_physics_objects()
 	if not alife_storage_manager.get_state().darkscape_phys_fix then
 		alife_storage_manager.get_state().darkscape_phys_fix = true
-		for i=1,65534 do
+		-- releases run after the walk so the engine map is not touched mid-iteration
+		local ids = {}
+		alife():iterate_objects(function(se)
+			if se.id ~= 0 and (se:name() == 'ds_physic_destroyable_object_0046' or se:name() == 'ds_physic_object_0009' or se:name() == 'ds_physic_object_0010' or se:name() == 'ds_physic_object_0002') then
+				ids[#ids + 1] = se.id
+			end
+		end)
+		for _, i in ipairs(ids) do
 			local se = alife():object(i)
-			if se and (se:name() == 'ds_physic_destroyable_object_0046' or se:name() == 'ds_physic_object_0009' or se:name() == 'ds_physic_object_0010' or se:name() == 'ds_physic_object_0002') then
+			if se then
 				alife():release(se)
 			end
 		end
@@ -348,7 +362,14 @@ end
 function freedom_medic_fix()
 	if not alife_storage_manager.get_state().freedom_medic_fix then
 		alife_storage_manager.get_state().freedom_medic_fix = true
-		for i=1,65534 do
+		-- releases and teleports run after the walk so the engine map is not touched mid-iteration
+		local ids = {}
+		alife():iterate_objects(function(se)
+			if se.id ~= 0 and (se:name() == 'mil_physic_object_0048' or se:name() == 'sc_freedom_medic_mlr') then
+				ids[#ids + 1] = se.id
+			end
+		end)
+		for _, i in ipairs(ids) do
 			local se = alife():object(i)
 			if se then
 				if se:name() == 'mil_physic_object_0048' then
@@ -392,7 +413,20 @@ local function actor_on_first_update()
 	-- Release static items and mines
 	local sim = alife()
 	local boxes = {}
-	for i=1, 65534 do
+	-- boxes are marked in the walk and releases run after it so the engine map is not touched mid-iteration
+	local hits = {}
+	sim:iterate_objects(function(se_obj)
+		if se_obj.id ~= 0 then
+			local name = se_obj:name()
+			if se_obj:clsid() == clsid.inventory_box_s then
+				boxes[se_obj.id] = true
+			end
+			if ini_dyn:line_exist("replace_items",name) or ini_setup:line_exist("remove_objects",name) then
+				hits[#hits + 1] = se_obj.id
+			end
+		end
+	end)
+	for _, i in ipairs(hits) do
 		local se_obj = sim:object(i)
 		if se_obj then
 			local name = se_obj:name()
@@ -422,15 +456,20 @@ local function actor_on_first_update()
 	end
 	
 	-- Clear stashes
-	for i=1, 65534 do
+	-- releases run after the walk so the engine map is not touched mid-iteration
+	local hits = {}
+	sim:iterate_objects(function(se_obj)
+		if se_obj.id ~= 0 and boxes[se_obj.parent_id] and (not sfind(se_obj:name(), 'mlr_strelok_item')) then
+			hits[#hits + 1] = se_obj.id
+		end
+	end)
+	for _, i in ipairs(hits) do
 		local se_obj = sim:object(i)
 		if se_obj then
 			local name = se_obj:name()
-			if boxes[se_obj.parent_id] and (not sfind(name, 'mlr_strelok_item')) then
-				print_debug('/ Game Setup | Releasing {%s} from box', name)
-				--sim:release(se_obj, true)
-				alife_release(se_obj)
-			end
+			print_debug('/ Game Setup | Releasing {%s} from box', name)
+			--sim:release(se_obj, true)
+			alife_release(se_obj)
 		end
 	end
 	
