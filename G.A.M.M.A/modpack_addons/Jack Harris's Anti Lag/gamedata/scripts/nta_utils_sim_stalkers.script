@@ -1,0 +1,36 @@
+-- Fills nta_utils.sim_stalkers from SIMBOARD squads instead of every alife id
+-- Story NPCs and story squads stay out, as in new_tasks_addon_tasks_utils
+
+local function prefetch_sim_stalkers()
+	local stalkers = {}
+	nta_utils.sim_stalkers = stalkers
+	local sim = alife()
+	if not sim then return end
+
+	for squad_id, _ in pairs(SIMBOARD.squads) do
+		local squad = sim:object(squad_id)
+		if squad and squad.squad_members and get_object_story_id(squad_id) == nil then
+			for k in squad:squad_members() do
+				local se_obj = k.object or (k.id and sim:object(k.id))
+				if se_obj
+					and IsStalker(nil, se_obj:clsid())
+					and se_obj:alive()
+					and string.find(se_obj:section_name(), "sim_default")
+					and get_object_story_id(se_obj.id) == nil
+				then
+					local comm = alife_character_community(se_obj)
+					if not stalkers[comm] then
+						stalkers[comm] = {}
+					end
+					table.insert(stalkers[comm], se_obj.id)
+				end
+			end
+		end
+	end
+end
+
+function on_game_start()
+	if nta_utils and nta_utils.prefetch_sim_stalkers then
+		nta_utils.prefetch_sim_stalkers = prefetch_sim_stalkers
+	end
+end

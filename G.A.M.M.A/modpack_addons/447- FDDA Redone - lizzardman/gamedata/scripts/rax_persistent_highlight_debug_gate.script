@@ -1,0 +1,51 @@
+-- Builds the GetPersistantHighlight debug line only when a mod has replaced rax_persistent_highlight.pr
+-- The stock pr is empty, so every cell highlight otherwise formats one unused string per functor
+
+-- Leaves the function alone unless it is still the one rax_persistent_highlight defines
+local function install()
+    local rax = rax_persistent_highlight
+    local original = rax and utils_ui.UICellItem.GetPersistantHighlight
+    local info = original and debug.getinfo(original, "Su")
+    if not (info and info.source:find("[\\/]rax_persistent_highlight%.script$")) then
+        return
+    end
+
+    local highlights
+    for i = 1, info.nups do
+        local name, value = debug.getupvalue(original, i)
+        if name == "persistent_highlights" then
+            highlights = value
+        end
+    end
+    if type(highlights) ~= "table" then
+        return
+    end
+
+    -- A pr already replaced before this point is never the stock one
+    local stock_pr
+    local pr_info = type(rax.pr) == "function" and debug.getinfo(rax.pr, "S")
+    if pr_info and pr_info.source == info.source then
+        stock_pr = rax.pr
+    end
+
+    -- Same loop as the original, over its own registry
+    function utils_ui.UICellItem:GetPersistantHighlight()
+        local clr = nil
+
+        for key, name in pairs(highlights) do
+            for _, functor in pairs(name) do
+                clr = functor and functor(self) or clr
+                local pr = rax.pr
+                if pr ~= stock_pr then
+                    pr(key .. ":" .. tostring(clr) .. ":" .. tostring(self.section))
+                end
+            end
+        end
+
+        return clr
+    end
+end
+
+function on_game_start()
+    install()
+end
