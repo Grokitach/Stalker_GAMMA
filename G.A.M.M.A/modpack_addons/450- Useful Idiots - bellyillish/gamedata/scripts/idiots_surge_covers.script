@@ -1,0 +1,189 @@
+-- Builds the companion surge cover cache over frames, nearest area first, once an emission or psi storm needs it
+-- Useful Idiots otherwise ray casts around every smart, restrictor and door in one frame on each load and MCM change
+
+local VEC   = require "illish.lib.vector"
+local POS   = require "illish.lib.pos"
+local SURGE = require "illish.lib.surge"
+
+local SCAN_IDS  = 2048
+local BUDGET_US = 1000
+local MAX_ID    = 65534
+
+local scanFrom
+local objects
+local pending
+local area
+local found
+local pendingLevel
+local timer
+
+-- Same sample points as the stock search around one area
+local function areaPoints(pos)
+  local points = VEC.pointsAlongAxis({
+    position   = pos,
+    direction  = VEC.set(1, 0, 0),
+    scatter    = {0.3, 0.3},
+    arcAngle   = 360,
+    radius     = 18,
+    rows       = 5,
+    rowSpacing = 6,
+    spacing    = 6,
+  })
+
+  table.insert(points, pos)
+  return points
+end
+
+local function stopBuild()
+  scanFrom     = nil
+  objects      = nil
+  pending      = nil
+  area         = nil
+  found        = nil
+  pendingLevel = nil
+end
+
+local function startBuild()
+  scanFrom     = 1
+  objects      = {}
+  found        = {}
+  pendingLevel = level.name()
+end
+
+-- Same objects the stock build collects, a slice of ids per frame
+local function scanStep()
+  local last = math.min(scanFrom + SCAN_IDS - 1, MAX_ID)
+
+  for id = scanFrom, last do
+    local obj = alife_object(id)
+    if obj and obj.online and SURGE.SEARCH_AREAS[obj:section_name()] then
+      table.insert(objects, {
+        name   = obj:section_name(),
+        pos    = obj.position,
+        id     = obj.id,
+        covers = nil,
+      })
+    end
+  end
+
+  scanFrom = last + 1
+  if scanFrom <= MAX_ID then
+    return
+  end
+
+  if SURGE.SEARCH_AREAS.level_door then
+    for id, pos in pairs(db.level_doors) do
+      table.insert(objects, {
+        name   = "level_door",
+        pos    = pos,
+        id     = id,
+        covers = nil,
+      })
+    end
+  end
+
+  -- Nearest to the actor comes off the end first
+  local actorPos = db.actor:position()
+
+  table.sort(objects, function(a, b)
+    return a.pos:distance_to_sqr(actorPos) > b.pos:distance_to_sqr(actorPos)
+  end)
+
+  pending  = objects
+  objects  = nil
+  scanFrom = nil
+end
+
+-- Checks area points until the frame's budget is spent, then picks up where it stopped next frame
+local function areaStep()
+  local sm = surge_manager.get_surge_manager()
+
+  timer = timer or profile_timer()
+
+  local spentBefore = timer:time()
+  timer:start()
+
+  while true do
+    if not area then
+      local obj = table.remove(pending)
+      if not obj then
+        timer:stop()
+        SURGE.COVER_CACHE = {areas = found, level = pendingLevel}
+        stopBuild()
+        return
+      end
+      area = {obj = obj, points = areaPoints(obj.pos), index = 1, covers = {}}
+    end
+
+    local points = area.points
+
+    while area.index <= #points do
+      local vertexPos, vid = POS.snap(points[area.index])
+      area.index = area.index + 1
+
+      if vid ~= POS.INVALID_LVID and sm:pos_in_cover(vertexPos) then
+        table.insert(area.covers, vid)
+      end
+
+      timer:stop()
+      if timer:time() - spentBefore >= BUDGET_US then
+        return
+      end
+      timer:start()
+    end
+
+    if #area.covers > 0 then
+      area.obj.covers = area.covers
+      table.insert(found, area.obj)
+    end
+    area = nil
+  end
+end
+
+local function buildStep()
+  if not found then
+    return
+  end
+
+  if pendingLevel ~= level.name() then
+    stopBuild()
+    return
+  end
+
+  if scanFrom then
+    scanStep()
+  else
+    areaStep()
+  end
+end
+
+-- Returns the areas found so far, a forced build only drops the cache
+local function buildCovers(force)
+  local levelName = level.name()
+
+  if force or pendingLevel and pendingLevel ~= levelName then
+    stopBuild()
+  end
+
+  if force then
+    SURGE.COVER_CACHE = nil
+  end
+
+  local cache = SURGE.COVER_CACHE
+
+  if cache and cache.level == levelName then
+    return cache.areas
+  end
+
+  if not found and SURGE.isActive() then
+    startBuild()
+  end
+
+  return found or {}
+end
+
+function on_game_start()
+  SURGE.buildCovers    = buildCovers
+
+  RegisterScriptCallback("actor_on_update", buildStep)
+end
