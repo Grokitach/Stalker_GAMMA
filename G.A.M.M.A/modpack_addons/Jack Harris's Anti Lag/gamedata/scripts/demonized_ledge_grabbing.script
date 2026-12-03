@@ -1,8 +1,3 @@
--- Original script from Ledge Grabbing by Demonized
--- Improved and optimized logic by Jack Harris
--- Script has been given to Demonized
--- This script will not be updated further unless done so by Demonized within his original Project
-
 -- Imports
 local abs = math.abs
 local acos = math.acos
@@ -11,8 +6,6 @@ local cos = math.cos
 local deg = math.deg
 local max = math.max
 local min = math.min
-local sin = math.sin
-local sqrt = math.sqrt
 local floor = math.floor
 local huge = math.huge
 local random = math.random
@@ -23,6 +16,7 @@ local tinsert = table.insert
 local time_global = time_global
 local normalize = normalize
 local clamp = clamp
+local sharedRay = nil
 
 local id = 69000
 local idOffset = 0
@@ -38,7 +32,6 @@ local gizmos = {
 }
 
 local savedClimbPos
-local savedClimbNormal
 local savedInterPos
 local savedCollisionPos
 local savedActorPos
@@ -99,16 +92,16 @@ end
 
 local function cubicBezier(v1, v2, v3, v4, t)
 	return vector():set(
-		(1-t) ^ 3 * v1.x + 3 * (1-t) ^ 2 * t * v2.x + 3 * (1-t) * t ^ 2 * v3.x + t ^ 3 * v4.x,
-		(1-t) ^ 3 * v1.y + 3 * (1-t) ^ 2 * t * v2.y + 3 * (1-t) * t ^ 2 * v3.y + t ^ 3 * v4.y,
-		(1-t) ^ 3 * v1.z + 3 * (1-t) ^ 2 * t * v2.z + 3 * (1-t) * t ^ 2 * v3.z + t ^ 3 * v4.z
+		(1 - t) ^ 3 * v1.x + 3 * (1 - t) ^ 2 * t * v2.x + 3 * (1 - t) * t ^ 2 * v3.x + t ^ 3 * v4.x,
+		(1 - t) ^ 3 * v1.y + 3 * (1 - t) ^ 2 * t * v2.y + 3 * (1 - t) * t ^ 2 * v3.y + t ^ 3 * v4.y,
+		(1 - t) ^ 3 * v1.z + 3 * (1 - t) ^ 2 * t * v2.z + 3 * (1 - t) * t ^ 2 * v3.z + t ^ 3 * v4.z
 	)
 end
 
 local function cubicBezier2D(v1, v2, v3, v4, t)
 	return vector():set(
-		(1-t) ^ 3 * v1.x + 3 * (1-t) ^ 2 * t * v2.x + 3 * (1-t) * t ^ 2 * v3.x + t ^ 3 * v4.x,
-		(1-t) ^ 3 * v1.y + 3 * (1-t) ^ 2 * t * v2.y + 3 * (1-t) * t ^ 2 * v3.y + t ^ 3 * v4.y,
+		(1 - t) ^ 3 * v1.x + 3 * (1 - t) ^ 2 * t * v2.x + 3 * (1 - t) * t ^ 2 * v3.x + t ^ 3 * v4.x,
+		(1 - t) ^ 3 * v1.y + 3 * (1 - t) ^ 2 * t * v2.y + 3 * (1 - t) * t ^ 2 * v3.y + t ^ 3 * v4.y,
 		0
 	)
 end
@@ -136,11 +129,11 @@ local function array_keys(t, sorted, sort_func)
 end
 
 local function bisect_left(a, x, lo, hi)
-	local lo = lo or 1
-	local hi = hi or #a
+	lo = lo or 1
+	hi = hi or #a
 
 	if lo < 0 then
-		printf('bisect, lo must be non-negative')
+		printf("bisect, lo must be non-negative")
 		return
 	end
 
@@ -244,41 +237,33 @@ function initializeGizmos()
 	end
 end
 
--- Tracking timestamps for holding down the jump button
--- 08/29/26 Jack: Edited to make it event driven and take the delay directly from MCM slider settings
-
-local jump_press_start_time = 0
-local jump_is_being_held = false
-
-function ledge_grabbing_smart_hold_updater()
-	if jump_is_being_held then
-		local time_held = time_global() - jump_press_start_time
-		local trigger_delay = (settings and settings.jumpTriggerTime) or 70
-
-		if time_held >= trigger_delay then
-			checkLedgeGrabbing()
-		end
+local function castLedgeRay(pos, dir, range)
+	if not sharedRay then
+		sharedRay = dgr.geometry_ray({
+			ray_range = range,
+			flags = 2,
+			ignore_object = db.actor
+		})
+	else
+		sharedRay.ray_range = range
+		sharedRay.contact_range = range
+		sharedRay.distance_offset = 0
+		sharedRay.ray:set_flags(2)
+		sharedRay.ray:set_range(range)
 	end
-end
 
--- Key Down Event Handler
-function ledge_grabbing_on_key_press(key)
-	local bind = dik_to_bind(key)
-	if bind == key_bindings.kJUMP then
-		if not jump_is_being_held then
-			jump_is_being_held = true
-			jump_press_start_time = time_global()
-		end
-	end
-end
+	local ray = sharedRay.ray
+	ray:set_position(pos)
+	ray:set_direction(dir)
+	local success = ray:query()
+	local distance = success and ray:get_distance() or range
 
--- Key Release Event Handler
-function ledge_grabbing_on_key_release(key)
-	local bind = dik_to_bind(key)
-	if bind == key_bindings.kJUMP then
-		jump_is_being_held = false
-		jump_press_start_time = 0
-	end
+	return {
+		success = success,
+		distance = distance,
+		position = vector():mad(pos, dir, distance),
+		result = success and ray:get_result() or nil
+	}
 end
 
 function actor_on_first_update()
@@ -286,58 +271,48 @@ function actor_on_first_update()
 	savedActorDir = db.actor:direction()
 	savedSpeedPos = db.actor:position()
 	savedCamY = device().cam_pos.y - savedActorPos.y
+	sharedRay = nil
 
-	-- Debug gizmos
 	if debugMode then
 		initializeGizmos()
 	end
 
-	-- Get helmet list
 	empty_table(helmets)
 	local ini_eff = ini_file("plugins\\actor_effects.ltx")
 	local n = ini_eff:line_count("settings_helm")
 	for i = 0, n - 1 do
-		local result, id, value	= ini_eff:r_line_ex("settings_helm",i,"","")
-		if id and value then
-			helmets[id] = true
+		local _, helmId, value = ini_eff:r_line_ex("settings_helm", i, "", "")
+		if helmId and value then
+			helmets[helmId] = true
 		end
 	end
 
 	reset(nil, true)
-
-	RegisterScriptCallback("actor_on_update", ledge_grabbing_smart_hold_updater)
-	RegisterScriptCallback("on_key_press", ledge_grabbing_on_key_press)
-	RegisterScriptCallback("on_key_release", ledge_grabbing_on_key_release)
 	RegisterScriptCallback("actor_on_update", speedSaver)
+end
+
+local function hideGizmoEntry(v)
+	if type(v) == "table" then
+		for i = 1, #v do
+			v[i].visible = false
+		end
+	else
+		v.visible = false
+	end
 end
 
 function reset(gizmosArr, force)
 	if debugMode or force then
 		if gizmosArr then
 			for i = 1, #gizmosArr do
-				local gizmo = gizmosArr[i]
-				if gizmos[gizmo] then
-					local v = gizmos[gizmo]
-					if type(v) == "table" then
-						for i = 1, #v do
-							local p = v[i]
-							p.visible = false
-						end
-					else
-						v.visible = false
-					end
+				local v = gizmos[gizmosArr[i]]
+				if v then
+					hideGizmoEntry(v)
 				end
 			end
 		else
-			for k, v in pairs(gizmos) do
-				if type(v) == "table" then
-					for i = 1, #v do
-						local p = v[i]
-						p.visible = false
-					end
-				else
-					v.visible = false
-				end
+			for _, v in pairs(gizmos) do
+				hideGizmoEntry(v)
 			end
 		end
 	end
@@ -471,7 +446,7 @@ function checkClimbPrecondition()
 
 	-- Hardcore mode
 	if settings.hardcoreMode then
-		local weight, minWeight, maxWeight = getActorWeights()
+		local weight, _, maxWeight = getActorWeights()
 		if weight >= maxWeight then
 			return false
 		end
@@ -484,11 +459,66 @@ function checkClimbPrecondition()
 	return true
 end
 
+local function setDebugRayLine(j, color, pointA, pointB)
+	if not debugMode then return end
+	if not gizmos.rayLines[j] then
+		gizmos.rayLines[j] = debug_render.add_object(id + idOffset, DBG_ScriptObject.line):cast_dbg_line()
+		idOffset = idOffset + 1
+	end
+	local p = gizmos.rayLines[j]
+	p.visible = true
+	p.color = color
+	p.point_a = pointA
+	p.point_b = pointB
+end
+
+local function finalizeDebugRayLines(j, valid)
+	if not debugMode then return end
+	local p = gizmos.rayLines[j]
+	p.color = valid and fcolor():set(0, 1, 0, 1) or fcolor():set(1, 0, 0, 1)
+	for k = j + 1, #gizmos.rayLines do
+		gizmos.rayLines[k].visible = false
+	end
+end
+
+local function isClimbSurfaceValid(res)
+	local heightRes = castLedgeRay(res.position, vector():set(0, 1, 0), savedCamY)
+	if heightRes.success then
+		return false
+	end
+
+	local result = res.result
+	if result and result.material_name and result.material_shoot_factor then
+		local name = result.material_name
+		if string.find(name, "bush") or string.find(name, "water") then
+			return false
+		end
+	end
+
+	return true
+end
+
+local function refineClimbPosition(actorPos, actorDir, baseDist, maxY, dir, rayRange, fallbackPos, fallbackNormal)
+	for _, v in ipairs({0.05, 0.025}) do
+		local advPos = vector():mad(actorPos, actorDir, baseDist + v)
+		advPos.y = maxY
+		local advRes = castLedgeRay(advPos, dir, rayRange)
+		if advRes.success then
+			local advFlat, advNormal = isFlat(advPos, dir, nil, advRes)
+			if advNormal and advFlat and isClimbSurfaceValid(advRes) then
+				return advRes.position, advNormal
+			end
+		end
+	end
+	return fallbackPos, fallbackNormal
+end
+
 local tg = 0
-function checkLedgeGrabbing()
+function checkLedgeGrabbing(forceCheck)
 	if climbActive then return end
 	if not settings.enable then return reset() end
 	if not checkClimbPrecondition() then return reset() end
+
 	local actorPos = vector():set(
 		device().cam_pos.x,
 		db.actor:position().y,
@@ -498,7 +528,8 @@ function checkLedgeGrabbing()
 	local realActorPos = db.actor:position()
 	local realActorDir = db.actor:direction()
 
-	if vecSimilar(realActorPos, savedActorPos, 0.02)
+	if not forceCheck
+	and vecSimilar(realActorPos, savedActorPos, 0.02)
 	and vecSimilar(realActorDir, savedActorDir, 0.02)
 	and not settings.alternativeClimbDetection
 	then
@@ -508,21 +539,17 @@ function checkLedgeGrabbing()
 	savedActorPos = realActorPos
 	savedActorDir = realActorDir
 
-	-- Throttle
 	local t = time_global()
-	if t - tg < settings.throttleCheck then
+	if not forceCheck and (settings.throttleCheck > t - tg) then
 		return
 	end
 	tg = max(t, tg + settings.throttleCheck)
 
-	-- Check if player has possibility to initiate climb
 	local collisionPos
-	local collisionNormal
 	local validCollisionPos = false
 	local climbPos
 	local climbNormal
 
-	local pos = actorPos
 	local maxY = actorPos.y + getMaxClimbHeight()
 	local minY = actorPos.y + getMinClimbHeight()
 	if settings.alternativeClimbDetection then
@@ -530,7 +557,7 @@ function checkLedgeGrabbing()
 		local devicePos = device().cam_pos
 		local deviceDir = device().cam_dir
 		local p = deviceDir:getP()
-		if p < 0 then
+		if 0 > p then
 			maxY = actorPos.y + savedCamY
 		else
 			local a = settings.climbTriggerDistance
@@ -542,178 +569,58 @@ function checkLedgeGrabbing()
 	end
 
 	local rayRange = maxY - minY
-	-- print_tip(" minY %s \\n, maxY \\ %s, rayRange %s \\n", minY, maxY, rayRange)
-
 	local dir = getDownVector()
+	local invDir = vector():set(dir):invert()
 	local results = {
-		[0] = {vector():set(actorPos.x, maxY, actorPos.z):mad(dir, rayRange), vector():set(dir):invert()}
+		[0] = {vector():set(actorPos.x, maxY, actorPos.z):mad(dir, rayRange), invDir}
 	}
 
-	-- Shoot rays in array from max climb height to min climb height
-	-- Then check if found surface is flat
-	-- If all succeeds - found a point to climb to
-	-- Collision point will be the previous ray result from climb point, it will determine a wall
 	local rayStepDistance = settings.climbTriggerDistance / settings.raySteps
-	local geometry_ray = dgr.geometry_ray
 	for j = 1, settings.raySteps do
 		local i = rayStepDistance * j
-		local ray = geometry_ray({
-			ray_range = rayRange,
-			flags = 2,
-			ignore_object = db.actor
-		})
 		local pos = vector():mad(actorPos, actorDir, i)
 		pos.y = maxY
-		local res = ray:get(pos, dir)
-		if res.success then
+		local res = castLedgeRay(pos, dir, rayRange)
+
+		if not res.success then
+			local endPos = vector():mad(pos, dir, rayRange)
+			setDebugRayLine(j, fcolor():set(1, 0, 0, 1), pos, endPos)
+			collisionPos = nil
+			validCollisionPos = false
+			results[j] = {endPos, invDir}
+		else
 			local flat, normal = isFlat(pos, dir, nil, res)
-			if normal then
+			if not normal then
+				setDebugRayLine(j, fcolor():set(1, 0, 0, 1), pos, res.position)
+				results[j] = {res.position, invDir}
+			else
 				if not collisionPos then
 					collisionPos = results[j - 1][1]
-					collisionNormal = results[j - 1][2]
+				end
+				setDebugRayLine(j, fcolor():set(1, 1, 0, 1), pos, res.position)
+
+				local playerWidthCheck = true
+				if flat and settings.playerWidthCheck then
+					local widthPos = vector():mad(res.position, actorDir, 0.08)
+					widthPos.y = maxY
+					local r = castLedgeRay(widthPos, dir, rayRange)
+					playerWidthCheck = (not r.success) or similar(res.position.y, r.position.y, 0.1)
 				end
 
-				if debugMode then
-					if not gizmos.rayLines[j] then
-						gizmos.rayLines[j] = debug_render.add_object(id + idOffset, DBG_ScriptObject.line):cast_dbg_line()
-						idOffset = idOffset + 1
+				if flat and playerWidthCheck then
+					local valid = isClimbSurfaceValid(res)
+					finalizeDebugRayLines(j, valid)
+
+					validCollisionPos = valid
+					climbPos = res.position
+					climbNormal = normal
+
+					if validCollisionPos then
+						climbPos, climbNormal = refineClimbPosition(actorPos, actorDir, i, maxY, dir, rayRange, climbPos, climbNormal)
 					end
-					local p = gizmos.rayLines[j]
-					p.visible = true
-					p.color = fcolor():set(1,1,0,1)
-					p.point_a = pos
-					p.point_b = res.position
+					break
 				end
-
-				if flat then
-
-					-- Player width check
-					local playerWidthCheck = true
-					if settings.playerWidthCheck then
-						local pos = vector():mad(res.position, actorDir, 0.08)
-						pos.y = maxY
-
-						local ray = geometry_ray({
-							ray_range = rayRange,
-							flags = 2,
-							ignore_object = db.actor
-						})
-						local r = ray:get(pos, dir)
-						if not r.success then
-							playerWidthCheck = true
-						else
-							playerWidthCheck = similar(res.position.y, r.position.y, 0.1)
-						end
-					end
-					if playerWidthCheck then
-
-						-- Player height check on climbPos
-						-- If height is not enough - stop checking next position, assume that you cant move further
-						local function posCheck(res)
-							local ray = geometry_ray({
-								ray_range = savedCamY,
-								flags = 2,
-								ignore_object = db.actor
-							})
-							local heightRes = ray:get(res.position, vector():set(0,1,0))
-							return not heightRes.success
-						end
-
-						local valid = posCheck(res)
-
-						-- Material check
-						local result = res.result
-						if	result
-						and result.material_name
-						and result.material_shoot_factor
-						then
-							local name = result.material_name
-							local shoot_factor = result.material_shoot_factor
-
-							if false
-							or string.find(name, "bush")
-							or string.find(name, "water")
-							-- or self.ray:isMaterialFlag("flShootable") and shoot_factor <= 0.01
-							-- or (self.ray:isMaterialFlag("flBounceable") and not self.ray:isMaterialFlag("flPassable"))
-							then
-								valid = false
-							end
-						end
-
-						if debugMode then
-							local p = gizmos.rayLines[j]
-							p.color = valid and fcolor():set(0,1,0,1) or fcolor():set(1,0,0,1)
-							for k = j + 1, #gizmos.rayLines do
-								local x = gizmos.rayLines[k]
-								x.visible = false
-							end
-						end
-
-						validCollisionPos = valid
-						climbPos = res.position
-						climbNormal = normal
-
-						if not validCollisionPos then break end
-
-						-- Advance position a bit further and check it as well for better result
-						-- If successfull - use that, otherwise use result
-						for _, v in ipairs({0.05, 0.025}) do
-							local pos = vector():mad(actorPos, actorDir, i + v)
-							pos.y = maxY
-
-							local ray = geometry_ray({
-								ray_range = rayRange,
-								flags = 2,
-								ignore_object = db.actor
-							})
-
-							local res = ray:get(pos, dir)
-							if res.success then
-								local flat, normal = isFlat(pos, dir, nil, res)
-								if normal and flat then
-									local valid = posCheck(res)
-									if valid then
-										climbPos = res.position
-										climbNormal = normal
-										break
-									end
-								end
-							end
-						end
-
-						break
-					end
-				end
-			else
-				if debugMode then
-					if not gizmos.rayLines[j] then
-						gizmos.rayLines[j] = debug_render.add_object(id + idOffset, DBG_ScriptObject.line):cast_dbg_line()
-						idOffset = idOffset + 1
-					end
-					local p = gizmos.rayLines[j]
-					p.visible = true
-					p.color = fcolor():set(1,0,0,1)
-					p.point_a = pos
-					p.point_b = res.position
-				end
-				results[j] = {res.position, vector():set(dir):invert()}
 			end
-		else
-			if debugMode then
-				if not gizmos.rayLines[j] then
-					gizmos.rayLines[j] = debug_render.add_object(id + idOffset, DBG_ScriptObject.line):cast_dbg_line()
-					idOffset = idOffset + 1
-				end
-				local p = gizmos.rayLines[j]
-				p.visible = true
-				p.color = fcolor():set(1,0,0,1)
-				p.point_a = pos
-				p.point_b = vector():mad(pos, dir, rayRange)
-			end
-			collisionPos = nil
-			collisionNormal = nil
-			validCollisionPos = false
-			results[j] = {vector():mad(pos, dir, rayRange), vector():set(dir):invert()}
 		end
 	end
 
@@ -722,117 +629,85 @@ function checkLedgeGrabbing()
 		return
 	end
 
-	-- Draw results
 	if debugMode then
 		gizmos.sphereStart.visible = true
-		gizmos.sphereStart.color = fcolor():set(1,0,0,1)
-		local scale_mat = matrix():identity():scale(0.1,0.1,0.1)
+		gizmos.sphereStart.color = fcolor():set(1, 0, 0, 1)
+		local scale_mat = matrix():identity():scale(0.1, 0.1, 0.1)
 		local pos_mat = matrix():translate(collisionPos)
-		local mat = matrix():mul(pos_mat, scale_mat)
-		gizmos.sphereStart.matrix = mat
+		gizmos.sphereStart.matrix = matrix():mul(pos_mat, scale_mat)
 	end
 
-	if not validCollisionPos then
+	if not validCollisionPos or not climbPos then
 		reset({"pathLines", "sphereEnd", "climbNormal", "sphereInter", "sphereActor"})
 		return
 	end
 
-	if not climbPos then
-		reset({"pathLines", "sphereEnd", "climbNormal", "sphereInter", "sphereActor"})
-		return
-	end
-
-	-- Compute climb path
-	-- Interpos is point that will aid in climb path computing and used as a collision check in order to not climb through walls mostly
 	local interPos = vector():set(
 		collisionPos.x,
 		climbPos.y + 0.15,
 		collisionPos.z
 	)
 
-	-- Don't init climb if points arent on the screen
 	local climbPosUi = game.world2ui(climbPos)
 	local interPosUi = game.world2ui(interPos)
 
-	if not ((climbPosUi.x > 0 and climbPosUi.x < 1024 and climbPosUi.y > 0 and climbPosUi.y < 768) or (interPosUi.x > 0 and interPosUi.y < 1024 and interPosUi.y > 0 and interPosUi.y < 768)) then
+	if not ((climbPosUi.x > 0 and 1024 > climbPosUi.x and climbPosUi.y > 0 and 768 > climbPosUi.y) or (interPosUi.x > 0 and 1024 > interPosUi.x and interPosUi.y > 0 and 768 > interPosUi.y)) then
 		reset({"pathLines", "sphereEnd", "climbNormal", "sphereInter", "sphereActor"})
 		return
 	end
 
 	if debugMode then
 		gizmos.sphereEnd.visible = true
-		gizmos.sphereEnd.color = fcolor():set(0,1,0,1)
-		local scale_mat = matrix():identity():scale(0.1,0.1,0.1)
-		local pos_mat = matrix():translate(climbPos)
-		local mat = matrix():mul(pos_mat, scale_mat)
-		gizmos.sphereEnd.matrix = mat
+		gizmos.sphereEnd.color = fcolor():set(0, 1, 0, 1)
+		local scale_mat = matrix():identity():scale(0.1, 0.1, 0.1)
+		gizmos.sphereEnd.matrix = matrix():mul(matrix():translate(climbPos), scale_mat)
 
 		gizmos.climbNormal.visible = true
-		gizmos.climbNormal.color = fcolor():set(0,1,0,1)
+		gizmos.climbNormal.color = fcolor():set(0, 1, 0, 1)
 		gizmos.climbNormal.point_a = climbPos
 		gizmos.climbNormal.point_b = vector():mad(climbPos, climbNormal, 1)
 
 		gizmos.sphereInter.visible = true
-		gizmos.sphereInter.color = fcolor():set(1,1,0,1)
-		local scale_mat = matrix():identity():scale(0.1,0.1,0.1)
-		local pos_mat = matrix():translate(interPos)
-		local mat = matrix():mul(pos_mat, scale_mat)
-		gizmos.sphereInter.matrix = mat
+		gizmos.sphereInter.color = fcolor():set(1, 1, 0, 1)
+		gizmos.sphereInter.matrix = matrix():mul(matrix():translate(interPos), scale_mat)
 
 		gizmos.sphereActor.visible = true
-		gizmos.sphereActor.color = fcolor():set(1,0,0,1)
-		local scale_mat = matrix():identity():scale(0.1,0.1,0.1)
-		local pos_mat = matrix():translate(actorPos)
-		local mat = matrix():mul(pos_mat, scale_mat)
-		gizmos.sphereActor.matrix = mat
+		gizmos.sphereActor.color = fcolor():set(1, 0, 0, 1)
+		gizmos.sphereActor.matrix = matrix():mul(matrix():translate(actorPos), scale_mat)
 	end
 
-	-- Collision check for climb path - ray cast to interPos
+	-- Collision check 1: actor to interPos
 	local adjActorPos = vector():set(actorPos)
 	adjActorPos.y = adjActorPos.y + 0.02
 	local posToInterVec = vector():set(interPos):sub(adjActorPos)
-	local collisionCheckRay = geometry_ray({
-		ray_range = posToInterVec:magnitude(),
-		flags = 2,
-		ignore_object = db.actor
-	})
-	local pos = adjActorPos
-	local dir = vector():set(posToInterVec):normalize()
-	local res = collisionCheckRay:get(pos, dir)
+	local res = castLedgeRay(adjActorPos, vector():set(posToInterVec):normalize(), posToInterVec:magnitude())
 	local collisionCheck = not res.success
 
 	if collisionCheck then
-		-- Collision check for climb path - ray cast to climbPos from interPos
-		local posToInterVec = vector():set(
+		-- Collision check 2: interPos to climbPos
+		local posToClimbVec = vector():set(
 			climbPos.x,
 			math.max(interPos.y, climbPos.y + 0.05),
 			climbPos.z
 		):sub(interPos)
-		local collisionCheckRay = geometry_ray({
-			ray_range = posToInterVec:magnitude(),
-			flags = 2,
-			ignore_object = db.actor
-		})
-		local pos = interPos
-		local dir = vector():set(posToInterVec):normalize()
-		local res = collisionCheckRay:get(pos, dir)
-		collisionCheck = not res.success
+		local res2 = castLedgeRay(interPos, vector():set(posToClimbVec):normalize(), posToClimbVec:magnitude())
+		collisionCheck = not res2.success
 	end
 
 	if debugMode then
 		local pathLinesNum = #gizmos.pathLines
 		local p1, p2, p3, p4 = getClimbPathEndPoints(actorPos, collisionPos, interPos, climbPos)
 		for i = 1, pathLinesNum do
-			local k = i / pathLinesNum - 1 / pathLinesNum
-			local nextK = (i + 1) / pathLinesNum - 1 / pathLinesNum
+			local k = (i - 1) / pathLinesNum
+			local nextK = i / pathLinesNum
 			local p = gizmos.pathLines[i]
 			p.visible = true
-			p.color = collisionCheck and fcolor():set(0,1,0,1) or fcolor():set(1,0,0,1)
+			p.color = collisionCheck and fcolor():set(0, 1, 0, 1) or fcolor():set(1, 0, 0, 1)
 			p.point_a = cubicBezier(p1, p2, p3, p4, k)
 			p.point_b = cubicBezier(p1, p2, p3, p4, nextK)
 		end
 		gizmos.collisionLine.visible = true
-		gizmos.collisionLine.color = collisionCheck and fcolor():set(0,1,0,1) or fcolor():set(1,0,0,1)
+		gizmos.collisionLine.color = collisionCheck and fcolor():set(0, 1, 0, 1) or fcolor():set(1, 0, 0, 1)
 		gizmos.collisionLine.point_a = adjActorPos
 		gizmos.collisionLine.point_b = vector():mad(actorPos, vector():set(posToInterVec):normalize(), res.distance)
 	end
@@ -847,10 +722,8 @@ function checkLedgeGrabbing()
 	savedInterPos = interPos
 	savedClimbNormal = climbNormal
 
-	if debugMode then
-		if onScreenCheck() then
-			gizmos.sphereInter.color = fcolor():set(0,1,0,1)
-		end
+	if debugMode and onScreenCheck() then
+		gizmos.sphereInter.color = fcolor():set(0, 1, 0, 1)
 	end
 end
 
@@ -1026,23 +899,68 @@ AddScriptCallback("actor_on_climb_start")
 AddScriptCallback("actor_on_climb_end")
 
 function amIStuck()
-	local geometry_ray = dgr.geometry_ray
-	local ray = geometry_ray({
-		ray_range = savedCamY,
-		flags = 2,
-		ignore_object = db.actor
-	})
 	local pos = db.actor:position()
-	local dir = VEC_Y
-	local res = ray:get(pos, dir)
+	local res = castLedgeRay(pos, VEC_Y, savedCamY)
 	if debugMode then
-		if res.success then
-			print_tip("stuck")
-		else
-			print_tip("not stuck")
-		end
+		print_tip(res.success and "stuck" or "not stuck")
 	end
 	return res.success
+end
+
+local function sampleCurve(curve, timeVal)
+	local delta, lo = lookup(curve, timeVal)
+	return cubicBezier2D(curve[lo][1], curve[lo][2], curve[lo][3], curve[lo][4], delta)
+end
+
+local function restoreWeaponsAfterClimb(activeWpnId, activeSlot, activeDetectorId)
+	if activeWpnId then
+		local obj = level.object_by_id(activeWpnId)
+		if obj then
+			db.actor:move_to_slot(obj, activeSlot)
+			nextTick(function()
+				db.actor:activate_slot(activeSlot)
+				return true
+			end, 2)
+		end
+	end
+	if activeDetectorId then
+		local obj = level.object_by_id(activeDetectorId)
+		if obj then
+			db.actor:move_to_slot(obj, 9)
+			CreateTimeEvent("ledge_grabbing", "activate_detector", 0.5, function()
+				obj:switch_state(1)
+				return true
+			end)
+		end
+	end
+end
+
+local function createClimbUnstuckUpdater(camY)
+	local unstuckFunc
+	unstuckFunc = function()
+		if not settings.unstuckCheck then
+			UnregisterScriptCallback("actor_on_update", unstuckFunc)
+			return
+		end
+
+		if not amIStuck() then
+			UnregisterScriptCallback("actor_on_update", unstuckFunc)
+			return
+		end
+
+		if debugMode then
+			print_tip("height is too small")
+		end
+		local pos = db.actor:position()
+		pos.y = pos.y + camY + 0.1
+		local res = castLedgeRay(pos, getDownVector(), getMaxClimbHeight())
+		if res.success then
+			res.position.y = res.position.y + 0.07
+			db.actor:set_actor_position(res.position)
+			UnregisterScriptCallback("actor_on_update", unstuckFunc)
+		end
+	end
+	return unstuckFunc
 end
 
 function tryToClimb(fromStanding)
@@ -1054,7 +972,6 @@ function tryToClimb(fromStanding)
 	local animationData = dup_table(demonized_ledge_grabbing_animation_data.data)
 	local animationSpeed = animationData.animationSpeed * animationSpeedModifier
 	local startTime = time_global()
-	local animationStartTime = 0
 	local animationEndTime = animationData.calculatedTime
 	local endTime = startTime + animationData.calculatedTime / animationSpeed * 1000
 	local animInTime = animationData.animInFrame / animationData.originalFps
@@ -1116,7 +1033,7 @@ function tryToClimb(fromStanding)
 	-- Camera offset when in animIn state
 	local animInCameraOffset = vector():set(0, 0.1, 0)
 
-	local d = vector():set(collisionPos):sub(climbPos)
+	d = vector():set(collisionPos):sub(climbPos)
 	d.y = 0
 	d:normalize()
 	local p = vector():set(playerPos)
@@ -1130,35 +1047,26 @@ function tryToClimb(fromStanding)
 	local randomRotationCoeffY = 1 + random_float(-0.15, 0.25) * settings.animationRandomization
 	local randomRotationCoeffZ = 1 + random_float(-0.15, 0.25) * settings.animationRandomization
 
-	-- print_tip("playerPos %s \\n camY %s", playerPos, camY)
-
 	-- Gameplay params
 	local staminaDrain = getStaminaDrain()
 	local staminaDrainPerMs = staminaDrain / (animationEndTime * 1000 / animationSpeed)
-	local initStamina = db.actor.power
-	local targetStamina = initStamina - staminaDrain
 
 	local satietyDrain = getSatietyDrain()
 	local satietyDrainPerMs = satietyDrain / (animationEndTime * 1000 / animationSpeed)
-	local initSatiety = db.actor:cast_Actor():conditions():GetSatiety()
-	local targetSatiety = initSatiety - satietyDrain
 
 	-- Hide detector and weapon immediately (move to ruck works)
-	-- 08/29/26 Jack: Edited to sync up with Event Driven
 	local activeSlot = db.actor:active_slot()
 	local activeWpn = db.actor:active_item()
 	local activeDetector = db.actor:active_detector()
 	local activeWpnId
 	local activeDetectorId
-	if activeWpn or activeDetector then
-		if activeWpn then
-			db.actor:move_to_ruck(activeWpn)
-			activeWpnId = activeWpn:id()
-		end
-		if activeDetector then
-			db.actor:move_to_ruck(activeDetector)
-			activeDetectorId = activeDetector:id()
-		end
+	if activeWpn then
+		db.actor:move_to_ruck(activeWpn)
+		activeWpnId = activeWpn:id()
+	end
+	if activeDetector then
+		db.actor:move_to_ruck(activeDetector)
+		activeDetectorId = activeDetector:id()
 	end
 
 	-- Uncrouch if was crouched
@@ -1170,10 +1078,8 @@ function tryToClimb(fromStanding)
 		end
 	end
 
-
 	local CubicEaseInOut = drf.CubicEaseInOut
 	local QuadraticEaseIn = drf.QuadraticEaseIn
-	local QuadraticEaseOut = drf.QuadraticEaseOut
 	local QuadraticEaseInOut = drf.QuadraticEaseInOut
 	local SineEaseOut = drf.SineEaseOut
 	local camSmoothing = fromStanding and CubicEaseInOut or SineEaseOut
@@ -1204,78 +1110,20 @@ function tryToClimb(fromStanding)
 		performClimb = function()
 			-- If close to animation end - stop and give control to player
 			if k > 0.98 then
-
-				local p = cubicBezier(p1, p2, p3, p4, k)
-				p.y = p.y - camY + 0.07 -- Small offset for better collision handling
+				local endPos = cubicBezier(p1, p2, p3, p4, k)
+				endPos.y = endPos.y - camY + 0.07 -- Small offset for better collision handling
 				db.actor:set_actor_direction(-camDirHPB.x)
-				db.actor:set_actor_position(p)
+				db.actor:set_actor_position(endPos)
 				level.remove_cam_custom_position_direction()
-
-				-- Fix for Console >255 error spam without causing Busyhands
-				if anim_started or db.actor:active_item() then
+				if hudMotionStarted and not game.hud_motion_allowed() then
 					game.stop_hud_motion()
 				end
 
-				local unstuckFunc
-				unstuckFunc = function()
-					if not settings.unstuckCheck then
-						UnregisterScriptCallback("actor_on_update", unstuckFunc)
-						return
-					end
-
-					local stuck = amIStuck()
-					-- If height is too small for the player - push him upwards
-					if stuck then
-						if debugMode then
-							print_tip("height is too small")
-						end
-						local geometry_ray = dgr.geometry_ray
-						local ray = geometry_ray({
-							ray_range = getMaxClimbHeight(),
-							flags = 2,
-							ignore_object = db.actor
-						})
-						local pos = db.actor:position()
-						pos.y = pos.y + camY + 0.1
-						local dir = getDownVector()
-						local res = ray:get(pos, dir)
-						if res.success then
-							res.position.y = res.position.y + 0.07
-							db.actor:set_actor_position(res.position)
-							UnregisterScriptCallback("actor_on_update", unstuckFunc)
-						end
-					else
-						UnregisterScriptCallback("actor_on_update", unstuckFunc)
-					end
-				end
+				local unstuckFunc = createClimbUnstuckUpdater(camY)
 				RegisterScriptCallback("actor_on_update", unstuckFunc)
 
 				-- Restore weapons if had
-				-- 08/29/26 Jack: Edited to sync up with Event Driven
-				if activeWpnId or activeDetectorId then
-					if activeWpnId then
-						local obj = level.object_by_id(activeWpnId)
-						if obj then
-							db.actor:move_to_slot(obj, activeSlot)
-							nextTick(function()
-								db.actor:activate_slot(activeSlot)
-								return true
-							end, 2)
-						end
-					end
-					if activeDetectorId then
-						local obj = level.object_by_id(activeDetectorId)
-						if obj then
-							db.actor:move_to_slot(obj, 9)
-
-							-- Time event for proper animation play
-							CreateTimeEvent("ledge_grabbing", "activate_detector", 0.5, function()
-								obj:switch_state(1)
-								return true
-							end)
-						end
-					end
-				end
+				restoreWeaponsAfterClimb(activeWpnId, activeSlot, activeDetectorId)
 
 				-- Set actor properties
 				game.only_allow_movekeys(false)
@@ -1306,30 +1154,13 @@ function tryToClimb(fromStanding)
 			end
 
 			-- Get camera params from animation data
-			local locationX = animationData.curves.locationX
-			local delta, lo, hi = lookup(locationX, animTime)
-			local locationXRes = cubicBezier2D(locationX[lo][1], locationX[lo][2], locationX[lo][3], locationX[lo][4], delta)
-			local animDelta, animLo, animHi = delta, lo, hi
+			local locationXRes = sampleCurve(animationData.curves.locationX, animTime)
+			local locationYRes = sampleCurve(animationData.curves.locationY, animTime)
+			local locationZRes = sampleCurve(animationData.curves.locationZ, animTime)
 
-			local locationY = animationData.curves.locationY
-			local delta, lo, hi = lookup(locationY, animTime)
-			local locationYRes = cubicBezier2D(locationY[lo][1], locationY[lo][2], locationY[lo][3], locationY[lo][4], delta)
-
-			local locationZ = animationData.curves.locationZ
-			local delta, lo, hi = lookup(locationZ, animTime)
-			local locationZRes = cubicBezier2D(locationZ[lo][1], locationZ[lo][2], locationZ[lo][3], locationZ[lo][4], delta)
-
-			local rotationX = animationData.curves.rotation_eulerX
-			local delta, lo, hi = lookup(rotationX, animTime * hudMotionSpeed)
-			local rotationXRes = cubicBezier2D(rotationX[lo][1], rotationX[lo][2], rotationX[lo][3], rotationX[lo][4], delta)
-
-			local rotationY = animationData.curves.rotation_eulerY
-			local delta, lo, hi = lookup(rotationY, animTime * hudMotionSpeed)
-			local rotationYRes = cubicBezier2D(rotationY[lo][1], rotationY[lo][2], rotationY[lo][3], rotationY[lo][4], delta)
-
-			local rotationZ = animationData.curves.rotation_eulerZ
-			local delta, lo, hi = lookup(rotationZ, animTime * hudMotionSpeed)
-			local rotationZRes = cubicBezier2D(rotationZ[lo][1], rotationZ[lo][2], rotationZ[lo][3], rotationZ[lo][4], delta)
+			local rotationXRes = sampleCurve(animationData.curves.rotation_eulerX, animTime * hudMotionSpeed)
+			local rotationYRes = sampleCurve(animationData.curves.rotation_eulerY, animTime * hudMotionSpeed)
+			local rotationZRes = sampleCurve(animationData.curves.rotation_eulerZ, animTime * hudMotionSpeed)
 
 			-- Get camera relative position from animation
 			local cameraOffset = vector():set(
@@ -1373,9 +1204,6 @@ function tryToClimb(fromStanding)
 				cameraPos2,
 				animOutK
 			)
-
-			-- print_tip(" locationXRes: %s \\n locationYRes: %s \\n locationZRes: %s \\n delta %s \\n lo %s \\n hi %s \\n animInK %s \\n animOutK %s \\n animTime %s \\n modifier %s", locationXRes, locationYRes, locationZRes, animDelta, animLo, animHi, animInK, animOutK, animTime, animationSpeedModifier)
-			-- print_tip(" staminaDrain: %s \\n staminaDrainPerMs: %s \\n initStamina: %s \\n targetStamina: %s \\n currentStamina: %s \\n delta: %s ", staminaDrain, staminaDrainPerMs, initStamina, targetStamina, db.actor.power, db.actor.power - targetStamina)
 
 			-- Calculate rotations
 			-- Interpolate look to grab point
@@ -1477,10 +1305,10 @@ function onScreenCheck()
 	-- Don't init climb if points arent on the screen
 	local climbPosUi = game.world2ui(savedClimbPos)
 	local interPosUi = game.world2ui(savedInterPos)
-	local topBorder = 768 * 1/3
-	local bottomBorder = 768 * 2/3
-	local leftBorder = 1024 * 1/3
-	local rightBorder = 1024 * 2/3
+	local topBorder = 768 * 1 / 3
+	local bottomBorder = 768 * 2 / 3
+	local leftBorder = 1024 * 1 / 3
+	local rightBorder = 1024 * 2 / 3
 
 	if (climbPosUi.x >= leftBorder and climbPosUi.x <= rightBorder and climbPosUi.y >= topBorder and climbPosUi.y <= bottomBorder)
 	or (interPosUi.x >= leftBorder and interPosUi.y <= rightBorder and interPosUi.y >= topBorder and interPosUi.y <= bottomBorder)
@@ -1492,7 +1320,7 @@ end
 
 function checkJump(pressed)
 	if pressed == true then
-		-- If savedClimbPos is similar to camera height or below it - init climb immediately
+		checkLedgeGrabbing(true)
 		if savedClimbPos and (savedClimbPos.y < device().cam_pos.y or similar(savedClimbPos.y, device().cam_pos.y, 0.35)) then
 			if tryToClimb(true) then
 				UnregisterScriptCallback("actor_on_update", checkJump)
@@ -1503,15 +1331,14 @@ function checkJump(pressed)
 			end
 		end
 	elseif key_state(settings.keybind) == 1 then
-		-- Otherwise try after sometime
-		if (time_global() - savedJumpPressedTime)  > settings.jumpTriggerTime then
+		if (time_global() - savedJumpPressedTime) > settings.jumpTriggerTime then
 			if savedSpeed.y > -0.005 then
+				checkLedgeGrabbing()
 				if tryToClimb(savedSpeed.y < 0.001) then
 					UnregisterScriptCallback("actor_on_update", checkJump)
 					return
 				end
 			else
-				-- print_tip("Not jumping stop check, %s", savedSpeed)
 				UnregisterScriptCallback("actor_on_update", checkJump)
 				return
 			end
@@ -1525,7 +1352,9 @@ function toggleDebugMode()
 	debugMode = not debugMode
 	if debugMode then
 		initializeGizmos()
+		RegisterScriptCallback("actor_on_update", checkLedgeGrabbing)
 	else
+		UnregisterScriptCallback("actor_on_update", checkLedgeGrabbing)
 		reset(nil, true)
 	end
 end
@@ -1537,15 +1366,13 @@ function on_key_press(dik)
 	then
 		if settings.modifier == 1 then
 			if ui_mcm.double_tap("demonized_ledge_grabbing", dik) then
+				checkLedgeGrabbing(true)
 				tryToClimb(savedSpeed.y < 0.001)
 			end
 		elseif settings.modifier == 0 then
+			checkLedgeGrabbing(true)
 			tryToClimb(savedSpeed.y < 0.001)
 		end
-	end
-
-	if dik == DIK_keys.DIK_J then
-		-- toggleDebugMode()
 	end
 
 	if dik == settings.keybind
@@ -1562,12 +1389,11 @@ function on_key_hold(dik)
 	if (settings.inputMethod == "buttonPress" or settings.inputMethod == "both")
 	and dik == settings.keybind
 	and ui_mcm.get_mod_key(settings.second_key)
+	and settings.modifier == 2
+	and ui_mcm.key_hold("demonized_ledge_grabbing", dik)
 	then
-		if settings.modifier == 2 then
-			if ui_mcm.key_hold("demonized_ledge_grabbing", dik) then
-				tryToClimb()
-			end
-		end
+		checkLedgeGrabbing(true)
+		tryToClimb()
 	end
 end
 
