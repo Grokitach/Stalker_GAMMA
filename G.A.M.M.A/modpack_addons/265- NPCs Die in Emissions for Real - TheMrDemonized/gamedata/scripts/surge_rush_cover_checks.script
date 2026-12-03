@@ -1,11 +1,75 @@
 -- Cheaper cover checks for the surge rush scheme
 -- TB covers come from the safe zone cube list instead of a scan of every server object id
+-- Both rush evaluators and the cover search share one cover check per NPC position per frame
 
 local TB_CUBE = "tb_tiny_cube"
 
 local cubesFn
 local cubesSlot
 local stockTbBuild
+local coverByNpc = {}
+
+-- Cover result for the NPC's current position, checked once per frame
+local function npcInCover(npc)
+  local pos   = npc:position()
+  local frame = device().frame
+  local id    = npc:id()
+  local memo  = coverByNpc[id]
+
+  if memo and memo.frame == frame and memo.x == pos.x and memo.y == pos.y and memo.z == pos.z then
+    return memo.covered
+  end
+
+  local covered = surge_manager.get_surge_manager():pos_in_cover(pos)
+
+  if not memo then
+    memo = {}
+    coverByNpc[id] = memo
+  end
+  memo.frame, memo.x, memo.y, memo.z, memo.covered = frame, pos.x, pos.y, pos.z, covered
+
+  return covered
+end
+
+local function insideNeedsCover(npc)
+  if not npcInCover(npc) then
+    return true
+  end
+  if npc:best_enemy() then
+    return true
+  end
+end
+
+local function outsideNeedsCover(npc)
+  return npcInCover(npc)
+end
+
+-- Same search as surge_rush_scheme_common, its first check on the NPC's own spot goes through the shared result
+local function findLvidInCover(cover_se_obj, npc)
+  local SRS = surge_rush_scheme_common
+  local sm  = surge_manager.get_surge_manager()
+  local pos = npc:position()
+
+  if npcInCover(npc) then
+    SRS.busy_lvids[npc:level_vertex_id()] = true
+    return npc:level_vertex_id(), pos
+  end
+
+  for i = 1, 100 do
+    local tryPos = vector():set(cover_se_obj.position)
+    tryPos.x = tryPos.x + random_float(-16, 16)
+    tryPos.y = tryPos.y + random_float(0, 2)
+    tryPos.z = tryPos.z + random_float(-16, 16)
+    local lvid = level.vertex_id(tryPos)
+    if SRS.is_valid_vertex(lvid) and SRS.is_accessible(npc, lvid) then
+      local lvid_pos = level.vertex_position(lvid)
+      if lvid_pos and sm:pos_in_cover(lvid_pos) and (i >= 75 or not SRS.busy_lvids[lvid]) then
+        SRS.busy_lvids[lvid] = true
+        return lvid, lvid_pos
+      end
+    end
+  end
+end
 
 local function upvalueSlot(fn, want)
   for i = 1, 60 do
@@ -58,6 +122,13 @@ local function buildTbCovers()
 end
 
 function on_game_start()
+  local SRS = surge_rush_scheme_common
+  if SRS then
+    SRS.find_lvid_in_cover = findLvidInCover
+    surge_rush_scheme_evaluator_inside.evaluator_stalker_surge_rush_inside.evaluate = SRS.get_evaluator_func(insideNeedsCover)
+    surge_rush_scheme_evaluator_outside.evaluator_stalker_surge_rush_outside.evaluate = SRS.get_evaluator_func(outsideNeedsCover)
+  end
+
   if surge_manager_tb_covers and tb_coordinate_based_safe_zones then
     cubesFn   = tb_coordinate_based_safe_zones.addsafeicons
     cubesSlot = upvalueSlot(cubesFn, "active_cube_ids")
