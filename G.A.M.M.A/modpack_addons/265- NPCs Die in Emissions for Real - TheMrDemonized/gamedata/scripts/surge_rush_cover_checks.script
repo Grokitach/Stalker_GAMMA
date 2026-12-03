@@ -1,0 +1,69 @@
+-- Cheaper cover checks for the surge rush scheme
+-- TB covers come from the safe zone cube list instead of a scan of every server object id
+
+local TB_CUBE = "tb_tiny_cube"
+
+local cubesFn
+local cubesSlot
+local stockTbBuild
+
+local function upvalueSlot(fn, want)
+  for i = 1, 60 do
+    local name = debug.getupvalue(fn, i)
+    if not name then
+      return
+    end
+    if name == want then
+      return i
+    end
+  end
+end
+
+-- Same cube ids the full scan finds, in the same ascending order
+local function buildTbCovers()
+  local TBC = surge_manager_tb_covers
+  if not surge_manager.get_surge_manager() then
+    return true
+  end
+
+  local _, active = debug.getupvalue(cubesFn, cubesSlot)
+  if type(active) ~= "table" then
+    return stockTbBuild()
+  end
+
+  local ids = {}
+
+  for i = 1, #active do
+    ids[i] = active[i]
+  end
+  table.sort(ids)
+
+  local tb = TBC.tb
+  empty_table(tb)
+
+  for _, id in ipairs(ids) do
+    local se_obj = alife_object(id)
+    if se_obj and se_obj:section_name() == TB_CUBE and TBC.is_on_actor_level(se_obj) then
+      tb[#tb + 1] = id
+    end
+  end
+
+  if is_not_empty(tb) then
+    TBC.tb_covers = kd_tree.buildTreeSeObjectIds(tb)
+    if surge_rush_scheme_common then
+      surge_rush_scheme_common.tb_covers = TBC.tb_covers
+      surge_rush_scheme_common.build_surge_covers()
+    end
+  end
+end
+
+function on_game_start()
+  if surge_manager_tb_covers and tb_coordinate_based_safe_zones then
+    cubesFn   = tb_coordinate_based_safe_zones.addsafeicons
+    cubesSlot = upvalueSlot(cubesFn, "active_cube_ids")
+    if cubesSlot then
+      stockTbBuild = surge_manager_tb_covers.build_surge_covers
+      surge_manager_tb_covers.build_surge_covers = buildTbCovers
+    end
+  end
+end
