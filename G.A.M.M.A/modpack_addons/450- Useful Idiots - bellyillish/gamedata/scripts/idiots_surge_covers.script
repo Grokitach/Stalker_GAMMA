@@ -3,12 +3,15 @@
 
 local VEC   = require "illish.lib.vector"
 local POS   = require "illish.lib.pos"
+local RAY   = require "illish.lib.ray"
 local SURGE = require "illish.lib.surge"
 
 local SCAN_IDS  = 2048
 local BUDGET_US = 1000
 local MAX_ID    = 65534
 
+local headOffsets
+local hitsNeeded = {}
 local scanFrom
 local objects
 local pending
@@ -16,6 +19,81 @@ local area
 local found
 local pendingLevel
 local timer
+
+-- The head ring has no scatter, so its offsets never change
+local function getHeadOffsets()
+  if not headOffsets then
+    headOffsets = VEC.pointsAlongAxis({
+      direction  = VEC.set(1, 0, 0),
+      position   = VEC.set(0, 0, 0),
+      arcAngle   = 360,
+      rowSpacing = 0.3,
+      spacing    = 1.2,
+      radius     = 0.6,
+      rows       = 2,
+    })
+  end
+
+  return headOffsets
+end
+
+-- Fewest covered rays out of n whose score passes isDynamicCover's 0.8, summed the same way
+local function getHitsNeeded(n)
+  if not hitsNeeded[n] then
+    local score = 0
+    hitsNeeded[n] = n + 1
+
+    for hits = 1, n do
+      score = score + 1 / n
+      if score > 0.8 then
+        hitsNeeded[n] = hits
+        break
+      end
+    end
+  end
+
+  return hitsNeeded[n]
+end
+
+-- Casts the same rays in the same order and stops once the outcome can no longer change
+local function isDynamicCover(pos)
+  local headPos = VEC.set(pos):add(0, 2, 0)
+  local points  = {}
+
+  for i, offset in ipairs(getHeadOffsets()) do
+    points[i] = VEC.set(headPos):add(offset)
+  end
+
+  table.insert(points, headPos)
+
+  local count  = #points
+  local needed = getHitsNeeded(count)
+  local hits   = 0
+  local misses = 0
+
+  for i, point in ipairs(points) do
+    local dir = VEC.direction(pos, VEC.set(point):add(0, 1, 0))
+    local ray = RAY.cast(point, dir, 64)
+
+    ray:query()
+
+    local result = ray:get_result()
+
+    if result.range > 0 and not SURGE.UNSAFE_MATERIALS[result.material_name] then
+      hits = hits + 1
+      if hits >= needed then
+        return true
+      end
+    else
+      misses = misses + 1
+      if count - misses < needed then
+        return false
+      end
+    end
+  end
+
+  return false
+end
 
 -- Same sample points as the stock search around one area
 local function areaPoints(pos)
@@ -184,6 +262,7 @@ end
 
 function on_game_start()
   SURGE.buildCovers    = buildCovers
+  SURGE.isDynamicCover = isDynamicCover
 
   RegisterScriptCallback("actor_on_update", buildStep)
 end
