@@ -1,0 +1,302 @@
+-- Builds the companion surge cover cache over frames, nearest area first, once an emission or psi storm needs it
+-- Useful Idiots otherwise ray casts around every smart, restrictor and door in one frame on each load and MCM change
+
+local VEC   = require "illish.lib.vector"
+local POS   = require "illish.lib.pos"
+local RAY   = require "illish.lib.ray"
+local SURGE = require "illish.lib.surge"
+
+local SCAN_IDS  = 2048
+local BUDGET_US = 1000
+local MAX_ID    = 65534
+
+local headOffsets
+local hitsNeeded = {}
+local coverByVid
+local scanFrom
+local objects
+local pending
+local area
+local found
+local pendingLevel
+local timer
+
+-- The head ring has no scatter, so its offsets never change
+local function getHeadOffsets()
+  if not headOffsets then
+    headOffsets = VEC.pointsAlongAxis({
+      direction  = VEC.set(1, 0, 0),
+      position   = VEC.set(0, 0, 0),
+      arcAngle   = 360,
+      rowSpacing = 0.3,
+      spacing    = 1.2,
+      radius     = 0.6,
+      rows       = 2,
+    })
+  end
+
+  return headOffsets
+end
+
+-- Fewest covered rays out of n whose score passes isDynamicCover's 0.8, summed the same way
+local function getHitsNeeded(n)
+  if not hitsNeeded[n] then
+    local score = 0
+    hitsNeeded[n] = n + 1
+
+    for hits = 1, n do
+      score = score + 1 / n
+      if score > 0.8 then
+        hitsNeeded[n] = hits
+        break
+      end
+    end
+  end
+
+  return hitsNeeded[n]
+end
+
+-- Casts the same rays in the same order and stops once the outcome can no longer change
+local function isDynamicCover(pos)
+  local headPos = VEC.set(pos):add(0, 2, 0)
+  local points  = {}
+
+  for i, offset in ipairs(getHeadOffsets()) do
+    points[i] = VEC.set(headPos):add(offset)
+  end
+
+  table.insert(points, headPos)
+
+  local count  = #points
+  local needed = getHitsNeeded(count)
+  local hits   = 0
+  local misses = 0
+
+  for i, point in ipairs(points) do
+    local dir = VEC.direction(pos, VEC.set(point):add(0, 1, 0))
+    local ray = RAY.cast(point, dir, 64)
+
+    ray:query()
+
+    local result = ray:get_result()
+
+    if result.range > 0 and not SURGE.UNSAFE_MATERIALS[result.material_name] then
+      hits = hits + 1
+      if hits >= needed then
+        return true
+      end
+    else
+      misses = misses + 1
+      if count - misses < needed then
+        return false
+      end
+    end
+  end
+
+  return false
+end
+
+-- Same sample points as the stock search around one area
+local function areaPoints(pos)
+  local points = VEC.pointsAlongAxis({
+    position   = pos,
+    direction  = VEC.set(1, 0, 0),
+    scatter    = {0.3, 0.3},
+    arcAngle   = 360,
+    radius     = 18,
+    rows       = 5,
+    rowSpacing = 6,
+    spacing    = 6,
+  })
+
+  table.insert(points, pos)
+  return points
+end
+
+-- Overlapping areas snap to the same vertices, so one build checks each vertex once
+local function checkVertex(sm, vertexPos, vid)
+  local covered = coverByVid and coverByVid[vid]
+
+  if covered == nil then
+    covered = sm:pos_in_cover(vertexPos) and true or false
+    if coverByVid then
+      coverByVid[vid] = covered
+    end
+  end
+
+  return covered
+end
+
+local function nearbyCovers(pos)
+  local sm = surge_manager.get_surge_manager()
+  local covers = {}
+
+  for i, point in ipairs(areaPoints(pos)) do
+    local vertexPos, vid = POS.snap(point)
+    if vid ~= POS.INVALID_LVID and checkVertex(sm, vertexPos, vid) then
+      table.insert(covers, vid)
+    end
+  end
+
+  if #covers > 0 then
+    return covers
+  end
+end
+
+local function stopBuild()
+  scanFrom     = nil
+  objects      = nil
+  pending      = nil
+  area         = nil
+  found        = nil
+  pendingLevel = nil
+  coverByVid   = nil
+end
+
+local function startBuild()
+  scanFrom     = 1
+  objects      = {}
+  found        = {}
+  pendingLevel = level.name()
+  coverByVid   = {}
+end
+
+-- Same objects the stock build collects, a slice of ids per frame
+local function scanStep()
+  local last = math.min(scanFrom + SCAN_IDS - 1, MAX_ID)
+
+  for id = scanFrom, last do
+    local obj = alife_object(id)
+    if obj and obj.online and SURGE.SEARCH_AREAS[obj:section_name()] then
+      table.insert(objects, {
+        name   = obj:section_name(),
+        pos    = obj.position,
+        id     = obj.id,
+        covers = nil,
+      })
+    end
+  end
+
+  scanFrom = last + 1
+  if scanFrom <= MAX_ID then
+    return
+  end
+
+  if SURGE.SEARCH_AREAS.level_door then
+    for id, pos in pairs(db.level_doors) do
+      table.insert(objects, {
+        name   = "level_door",
+        pos    = pos,
+        id     = id,
+        covers = nil,
+      })
+    end
+  end
+
+  -- Nearest to the actor comes off the end first
+  local actorPos = db.actor:position()
+
+  table.sort(objects, function(a, b)
+    return a.pos:distance_to_sqr(actorPos) > b.pos:distance_to_sqr(actorPos)
+  end)
+
+  pending  = objects
+  objects  = nil
+  scanFrom = nil
+end
+
+-- Checks area points until the frame's budget is spent, then picks up where it stopped next frame
+local function areaStep()
+  local sm = surge_manager.get_surge_manager()
+
+  timer = timer or profile_timer()
+
+  local spentBefore = timer:time()
+  timer:start()
+
+  while true do
+    if not area then
+      local obj = table.remove(pending)
+      if not obj then
+        timer:stop()
+        SURGE.COVER_CACHE = {areas = found, level = pendingLevel}
+        stopBuild()
+        return
+      end
+      area = {obj = obj, points = areaPoints(obj.pos), index = 1, covers = {}}
+    end
+
+    local points = area.points
+
+    while area.index <= #points do
+      local vertexPos, vid = POS.snap(points[area.index])
+      area.index = area.index + 1
+
+      if vid ~= POS.INVALID_LVID and checkVertex(sm, vertexPos, vid) then
+        table.insert(area.covers, vid)
+      end
+
+      timer:stop()
+      if timer:time() - spentBefore >= BUDGET_US then
+        return
+      end
+      timer:start()
+    end
+
+    if #area.covers > 0 then
+      area.obj.covers = area.covers
+      table.insert(found, area.obj)
+    end
+    area = nil
+  end
+end
+
+local function buildStep()
+  if not found then
+    return
+  end
+
+  if pendingLevel ~= level.name() then
+    stopBuild()
+    return
+  end
+
+  if scanFrom then
+    scanStep()
+  else
+    areaStep()
+  end
+end
+
+-- Returns the areas found so far, a forced build only drops the cache
+local function buildCovers(force)
+  local levelName = level.name()
+
+  if force or pendingLevel and pendingLevel ~= levelName then
+    stopBuild()
+  end
+
+  if force then
+    SURGE.COVER_CACHE = nil
+  end
+
+  local cache = SURGE.COVER_CACHE
+
+  if cache and cache.level == levelName then
+    return cache.areas
+  end
+
+  if not found and SURGE.isActive() then
+    startBuild()
+  end
+
+  return found or {}
+end
+
+function on_game_start()
+  SURGE.buildCovers    = buildCovers
+  SURGE.nearbyCovers   = nearbyCovers
+  SURGE.isDynamicCover = isDynamicCover
+
+  RegisterScriptCallback("actor_on_update", buildStep)
+end

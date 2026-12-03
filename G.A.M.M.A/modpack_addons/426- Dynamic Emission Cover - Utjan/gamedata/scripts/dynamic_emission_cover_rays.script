@@ -1,0 +1,222 @@
+-- Runs Dynamic Emission Cover's storm ray scan with one reused ray and no per ray tables or class objects
+-- Casts the same rays from the same points and fills the same points table the cover bar reads
+
+local DEC = dynamic_emission_cover_mcm
+
+local stockUpdate
+local raysSlot
+local pointsSlot
+local ray
+local rayCounter = 1
+local emissionFirstUpdate = true
+local hudDelayHide = false
+local gracePeriodStartTime = 0
+
+local function upvalueSlot(fn, want)
+  for i = 1, 60 do
+    local name = debug.getupvalue(fn, i)
+    if not name then
+      return
+    end
+    if name == want then
+      return i
+    end
+  end
+end
+
+-- The mod rebuilds its ray table on load and option change, so read the current one
+local function getRays()
+  local _, rays = debug.getupvalue(stockUpdate, raysSlot)
+  return rays
+end
+
+local function getPoints()
+  local _, points = debug.getupvalue(stockUpdate, pointsSlot)
+  return points
+end
+
+-- One geometry_ray get with the mod's ray settings, returns distance and contact
+local function cast(from, dir, range, contactRange)
+  ray:set_position(from)
+  ray:set_direction(dir)
+  ray:set_range(range)
+
+  local distance = ray:query() and ray:get_distance() or range
+  return distance, distance <= contactRange
+end
+
+local function scanRays(pos, rays, points, surgeState)
+  local count = #rays
+
+  ray = ray or ray_pick()
+  ray:set_flags(1 + 2 + 4 + 8)
+  ray:set_ignore_object(db.actor)
+
+  for i = 1, DEC.rays_per_update do
+    local rayDir       = rays[rayCounter]
+    local range        = DEC.ray_range
+    local contactRange = range - 0.01
+    local from         = vector():set(pos)
+    local distance, inContact = cast(from, rayDir, range, contactRange)
+    local hitPos       = vector():set(from):add(vector():set(rayDir):mul(distance))
+
+    -- Bushes and water do not count as cover, so carry on through them
+    while inContact do
+      local name = ray:get_result().material_name
+      if not name or not (string.find(name, "bush") or string.find(name, "water")) then
+        break
+      end
+      range        = range - distance
+      contactRange = contactRange - distance
+      from         = vector():set(hitPos):add(vector():set(rayDir):mul(0.01))
+      distance, inContact = cast(from, rayDir, range, contactRange)
+      hitPos       = vector():set(from):add(vector():set(rayDir):mul(distance))
+    end
+
+    if DEC.debug_mode then
+      local visEnd = vector():set(hitPos):sub(vector():set(rayDir):mul(0.2))
+      demonized_geometry_ray.VisualizeRay(vector():set(pos), visEnd, 1, 100)
+    end
+
+    if inContact then
+      points[rayCounter] = 1
+      if surgeState and DEC.north_facing_bonus > 0 then
+        local delta = vector():set(hitPos):sub(pos):normalize()
+        if delta.z > 0 then
+          points[rayCounter] = points[rayCounter] + delta.z * DEC.north_facing_bonus
+        end
+      end
+    else
+      points[rayCounter] = 0
+    end
+
+    if rayCounter + 1 > count then
+      rayCounter = 1
+    else
+      rayCounter = rayCounter + 1
+    end
+  end
+end
+
+local function actorUpdate()
+  local rays = getRays()
+  if DEC.excluded_maps[level.name()] or #rays == 0 then
+    return
+  end
+
+  local points        = getPoints()
+  local surgeState    = GetEvent("surge", "state")
+  local psiStormState = GetEvent("psi_storm", "state")
+
+  if DEC.debug_mode then
+    surgeState = true
+  end
+
+  if surgeState or psiStormState then
+    if emissionFirstUpdate then
+      emissionFirstUpdate = false
+      if DEC.hud_delay > 0 then
+        hudDelayHide = true
+        CreateTimeEvent("dynamic_cover", "hud_show_delay", DEC.hud_delay, function()
+          hudDelayHide = false
+          return true
+        end)
+      end
+    end
+
+    if DEC.show_cover_bar then
+      DEC.activate_hud()
+    else
+      DEC.deactivate_hud()
+    end
+
+    local pos = db.actor:position()
+    if IsMoveState("mcCrouch") and IsMoveState("mcAccel") then
+      pos.y = pos.y + 0.25
+    elseif IsMoveState("mcCrouch") then
+      pos.y = pos.y + 0.5
+    else
+      pos.y = pos.y + 0.75
+    end
+
+    scanRays(pos, rays, points, surgeState)
+
+    local coverPercentage = DEC.get_total_points(points) / #rays
+    local inDynamicCover  = coverPercentage >= DEC.cover_prcnt_needed
+
+    if inDynamicCover and not DEC.dynamic_is_safe then
+      DEC.dynamic_is_safe = true
+      gracePeriodStartTime = 0
+      SetEvent("underground", true)
+      RemoveTimeEvent("dynamic_cover", "cover_remove_delay")
+    elseif DEC.dynamic_is_safe and not inDynamicCover then
+      if DEC.grace_period > 0 then
+        if gracePeriodStartTime == 0 then
+          gracePeriodStartTime = time_global()
+        elseif time_global() >= gracePeriodStartTime + (DEC.grace_period * 1000) then
+          DEC.dynamic_is_safe = false
+          if not tb_coordinate_based_safe_zones then
+            SetEvent("underground", false)
+          end
+        end
+      else
+        DEC.dynamic_is_safe = false
+        if not tb_coordinate_based_safe_zones then
+          SetEvent("underground", false)
+        end
+      end
+    end
+
+    if GetEvent("underground") or GetEvent("current_safe_cover") or hudDelayHide then
+      DEC.hide_hud()
+    else
+      DEC.show_hud()
+    end
+  else
+    DEC.deactivate_hud()
+    emissionFirstUpdate = true
+
+    if next(points) then
+      empty_table(points)
+    end
+
+    if DEC.dynamic_is_safe then
+      DEC.dynamic_is_safe = false
+      SetEvent("underground", false)
+    end
+  end
+end
+
+-- Same cover bar, counting the ray table once
+local function updateCoverBar(self)
+  CUIScriptWnd.Update(self)
+
+  if (not main_hud_shown()) or (not db.actor:alive()) then
+    self.dialog:Show(false)
+    return
+  end
+
+  local count = #getRays()
+  if count == 0 then
+    return
+  end
+
+  self.cover_bar:SetProgressPos(DEC.get_total_points(getPoints()) / (count * DEC.cover_prcnt_needed))
+end
+
+function on_game_start()
+  if not DEC then
+    return
+  end
+
+  stockUpdate = DEC.actor_on_update
+  raysSlot    = upvalueSlot(stockUpdate, "ray_table")
+  pointsSlot  = upvalueSlot(stockUpdate, "points_table")
+  if not (raysSlot and pointsSlot) then
+    return
+  end
+
+  UnregisterScriptCallback("actor_on_update", stockUpdate)
+  RegisterScriptCallback("actor_on_update", actorUpdate)
+  DEC.DynamicCoverUI.Update = updateCoverBar
+end
