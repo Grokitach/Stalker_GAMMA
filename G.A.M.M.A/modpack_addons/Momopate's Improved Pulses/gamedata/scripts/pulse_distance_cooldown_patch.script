@@ -1,0 +1,195 @@
+local pAno_first        = true
+local pAno_tg           = time_global()
+local pAno_pfx          = particles_object("generator\\generator_accum_thunderbolt")
+local pAno_snd_close    = sound_object("anomaly\\emi_blowout")
+local pAno_snd_far      = sound_object("anomaly\\emi_blowout_01")
+local pAno_snd_distance = 150
+local pAno_snd_delay    = 5.5
+local pAno_hit_delay    = 11.5
+local pAno_min_distance = 5
+local pAno_max_distance = 150
+local pAno_delay        = 5 * 60 * 1000
+
+local pAno_chance = {
+	["clear"]  = 0,
+	["partly"] = 0,
+	["cloudy"] = 10,
+	["rain"]   = 15,
+	["storm"]  = 25,
+	["foggy"]  = 0,
+}
+
+local pAno_maps = {
+	["k00_marsh"]           = 0.5,
+	["k01_darkscape"]       = 1,
+	["k02_trucks_cemetery"] = 1,
+	["l01_escape"]          = 0.2,
+	["l02_garbage"]         = 0.7,
+	["l03_agroprom"]        = 0.5,
+	["l04_darkvalley"]      = 0.5,
+	["l06_rostok"]          = 1,
+	["l07_military"]        = 0.5,
+	["l08_yantar"]          = 0.7,
+	["l09_deadcity"]        = 0.5,
+	["l10_red_forest"]      = 1,
+	["jupiter"]             = 1,
+	["pripyat"]             = 1,
+	["zaton"]               = 1,
+	["l13_generators"]      = 1.5,
+	["l12_stancia_2"]       = 1.5,
+	["l12_stancia"]         = 1.5,
+	["l11_pripyat"]         = 0.2,
+	["l10_radar"]           = 1,
+	["y04_pole"]            = 0.7,
+}
+
+local function is_blocked_from_pulse(particle_pos)
+	if not demonized_geometry_ray then
+		return false
+	end
+
+	local eye_pos = device().cam_pos
+	local target_pos = vector():set(particle_pos.x, eye_pos.y, particle_pos.z)
+
+	local diff = vector():set(target_pos):sub(eye_pos)
+	local dist = diff:magnitude()
+	if dist <= 0.5 then
+		return false
+	end
+
+	local ray_dir = diff:normalize()
+	local ray_args = {
+		ray_range = dist,
+		contact_range = dist - 0.25,
+		flags = 1 + 2 + 4 + 8,
+		ignore_object = db.actor
+	}
+
+	local ray = demonized_geometry_ray.geometry_ray(ray_args)
+	local result = ray:get(vector():set(eye_pos), ray_dir)
+
+	while result.in_contact and result.result and result.result.material_name do
+		local name = result.result.material_name
+		if not (string.find(name, "bush") or string.find(name, "leaf") or string.find(name, "water")) then
+			break
+		end
+		ray_args.ray_range = ray_args.ray_range - result.distance
+		ray_args.contact_range = ray_args.contact_range - result.distance
+		if ray_args.contact_range <= 0 then
+			return false
+		end
+		ray = demonized_geometry_ray.geometry_ray(ray_args)
+		local new_pos = vector():set(result.position):add(vector():set(ray_dir):mul(0.01))
+		result = ray:get(new_pos, ray_dir)
+	end
+
+	return result.in_contact
+end
+
+local function pulse_anomaly_sound(sound_pos)
+	local distance = distance_2d(db.actor:position(), sound_pos)
+	local pAno_snd = (distance > pAno_snd_distance) and pAno_snd_far or pAno_snd_close
+
+	if pAno_snd and pAno_snd:playing() then
+		pAno_snd:stop()
+	end
+	if pAno_snd ~= nil then
+		pAno_snd:play_at_pos(db.actor, sound_pos)
+		pAno_snd.volume = 1
+	end
+
+	local light = bind_anomaly_field.pAno_light
+	if light then
+		light:set_position(sound_pos)
+		light.enabled = true
+		light:update()
+	end
+
+	return true
+end
+
+local function pulse_anomaly_light()
+	local light = bind_anomaly_field.pAno_light
+	if light then
+		light.lanim_brightness = 0.005
+		light.volumetric_distance = 0.25
+		light.volumetric_intensity = 0.05
+		light.enabled = false
+	end
+	return true
+end
+
+local function spawn_pulse()
+	local pos = db.actor:position()
+	local angle_dec    = math.random(0, 359)
+	local angle_rad    = math.rad(angle_dec)
+	local ano_distance = math.random(pAno_min_distance, pAno_max_distance)
+	local pos_x        = math.cos(angle_rad) * ano_distance
+	local pos_z        = math.sin(angle_rad) * ano_distance
+	local particle_pos = vector():set(pos.x + pos_x, pos.y + 60, pos.z + pos_z)
+
+	pAno_pfx:play_at_pos(particle_pos)
+
+	if (not bind_anomaly_field.pAno_light) then
+		local l = script_light()
+		l.range = 80
+		l.lanim = "koster_01_electra"
+		l.lanim_brightness = 0.005
+		l.volumetric = true
+		l.volumetric_quality = 1
+		l.volumetric_distance = 0.25
+		l.volumetric_intensity = 0.05
+		bind_anomaly_field.pAno_light = l
+	end
+
+	CreateTimeEvent(0, "pulse_anomaly_sound", pAno_snd_delay, pulse_anomaly_sound, particle_pos)
+	CreateTimeEvent(0, "pulse_anomaly_hit", pAno_hit_delay, bind_anomaly_field.pulse_anomaly_hit, particle_pos)
+	CreateTimeEvent(0, "pulse_anomaly_light", pAno_hit_delay + 0.5, pulse_anomaly_light)
+end
+
+bind_anomaly_field.pulse_anomaly_update = function()
+	local tg = time_global()
+	if pAno_first then
+		pAno_tg = tg + pAno_delay
+		pAno_first = false
+		return
+	end
+
+	local light = bind_anomaly_field.pAno_light
+	if (light and light.enabled) then
+		light:update()
+	end
+
+	if bLevelUnderground or (tg < pAno_tg) then
+		return
+	end
+	pAno_tg = tg + pAno_delay
+
+	local lvl_factor = pAno_maps[level.name()] or 0
+	local wthr = level_weathers.get_weather_manager():get_curr_weather()
+	local weather_chance = pAno_chance[wthr] or 1
+	local roll = math.random(100)
+	--log(string.format("[PULSE_FIX] tick lvl=%s (x%.2f) wthr=%s chance=%s roll=%d", tostring(level.name()), lvl_factor, tostring(wthr), tostring(weather_chance * lvl_factor), roll))
+	if (roll > (weather_chance * lvl_factor)) then
+		return
+	end
+	spawn_pulse()
+end
+
+function on_game_start()
+	local base_pulse_hit = bind_anomaly_field.pulse_anomaly_hit
+	if base_pulse_hit then
+		bind_anomaly_field.pulse_anomaly_hit = function(particle_pos)
+			if is_blocked_from_pulse(particle_pos) then
+				local light = bind_anomaly_field.pAno_light
+				if light then
+					light.lanim_brightness = 0.2
+					light.volumetric_distance = 1
+					light.volumetric_intensity = 0.1
+				end
+				return true
+			end
+			return base_pulse_hit(particle_pos)
+		end
+	end
+end
