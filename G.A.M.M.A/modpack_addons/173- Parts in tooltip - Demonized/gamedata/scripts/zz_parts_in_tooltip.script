@@ -26,51 +26,44 @@ utils_ui.UIInfoItem.__init = function(self, owner, delay)
 	--Parts
 	self.parts          = XMLP:InitStatic("item_info:ammo_type", self.dialog)
 	self.parts_txt      = XMLP:InitTextWnd("item_info:ammo_type:cap_ammo_used_type", self.dialog)
+	local pos = self.parts:GetWndPos()
+	self.parts_home = { x = pos.x, y = pos.y, h = self.parts:GetHeight() }
 end
 
 utils_ui.UIInfoItem.AddPartsContainer = function(self, offset, tbl, info)
-	local xml = self.xml
-	self.parts = xml:InitStatic("item_info:ammo_type", self.dialog)
+	local home = self.parts_home
+	local w = self.frame:GetWidth() - home.x * 2
+	self.parts:SetWndPos(vector2():set(home.x, home.y))
+	self.parts:SetWndSize(vector2():set(w, home.h))
+	self.parts:Show(true)
 
-	local size = {
-		x = self.frame:GetWidth(),
-		y = self.frame:GetHeight(),
-	}
-	local pos = self.parts:GetWndPos()
-	local size_parts = {
-		x = self.parts:GetWidth(),
-		y = self.parts:GetHeight(),
-	}
+	-- One container per tooltip, rebuilt in place since the engine never frees its cells
+	local cc = self.parts_cc
+	if not cc then
+		cc = utils_ui.UICellContainer("item_info_parts_container", self, nil, "item_info:ammo_type:static_ammo_type1", self.parts)
+		cc.showcase = true
+		cc.can_select = false
+		cc.disable_bar = true
+		cc.disable_drag = true
+		cc.disable_highlight = true
+		cc.disable_info = true
+		cc.disable_scroll = true
+		cc.disable_scroll_dragdrop = true
+		cc.disable_stack = true
+		cc:EnableScrolling(false)
+		self.parts_cc = cc
+	end
+	self.CC["part"] = cc
 
-	local new_size = {
-		x = size.x - pos.x * 2,
-		y = size_parts.y
-	}
+	cc.prof:SetWndSize(vector2():set(w, home.h))
+	utils_xml.sync_size(cc.prof, self.parts, 0, offset)
+	utils_xml.sync_size(cc.prof, cc.scroll)
+	cc:SetGridSpecs(35, 5)
 
-	self.parts:SetWndSize(vector2():set(new_size.x, new_size.y))
+	cc:Reinit(tbl, info)
+	cc:AdjustHeightToCell()
 
-	self.CC["part"] = utils_ui.UICellContainer("item_info_parts_container", self, nil, "item_info:ammo_type:static_ammo_type1", self.parts)
-	self.CC["part"].showcase      		= true
-	self.CC["part"].can_select	   		= false
-	self.CC["part"].disable_bar         = true
-	self.CC["part"].disable_drag  		= true
-	self.CC["part"].disable_highlight   = true
-	self.CC["part"].disable_info        = true
-	self.CC["part"].disable_scroll      = true
-	self.CC["part"].disable_scroll_dragdrop = true
-	self.CC["part"].disable_stack	     = true
-	self.CC["part"]:EnableScrolling(false)
-
-	self.CC["part"].prof:SetWndSize(vector2():set(new_size.x, new_size.y))
-	utils_xml.sync_size(self.CC["part"].prof, self.parts, 0, offset)
-	utils_xml.sync_size(self.CC["part"].prof , self.CC["part"].scroll)
-	self.CC["part"]:SetGridSpecs(35, 5)
-
-	self.CC["part"]:Reinit(tbl, info)
-	self.CC["part"]:AdjustHeightToCell()
-
-	utils_xml.sync_size(self.CC["part"].prof, self.parts, 0, offset)
-	self.parts:SetAutoDelete(true)
+	utils_xml.sync_size(cc.prof, self.parts, 0, offset)
 	self:SyncPartsText()
 end
 
@@ -126,25 +119,20 @@ utils_ui.UIInfoItem.RemovePartsContainer = function(self)
 	self.parts_txt:Show(false)
 end
 
-local last_parts_id
-local last_parts_sec
-local last_parts_full_stats
-
 og_info_item_update = utils_ui.UIInfoItem.Update
 utils_ui.UIInfoItem.Update = function(self, obj, sec, flags)
 	og_info_item_update(self, obj, sec, flags)
 
 	if not self:Pass(obj, sec) then
 		self:Show(false)
-		last_parts_id = nil
-		last_parts_sec = nil
-		last_parts_full_stats = nil
+		self.parts_key = nil
 		return
 	end
 
 	local full_stats = ui_inventory.show_full_stats and true or false
 	-- no need to process if it's same item
-	if (full_stats == last_parts_full_stats) and ((obj and obj:id() == last_parts_id) or ((not obj) and sec and sec == last_parts_sec)) then
+	local key = self.parts_key
+	if key and (full_stats == key.full_stats) and ((obj and obj:id() == key.id) or ((not obj) and sec and sec == key.sec)) then
 		if full_stats and self.parts and self.parts:IsShown() and self.parts:GetWndPos().x < (self.frame:GetWidth() / 2) then
 			self:Sync_Finale(true, self.ammo:IsShown() and self.ammo or self.stats_dialog, self.parts, self.frame, 10)
 		end
@@ -198,7 +186,5 @@ utils_ui.UIInfoItem.Update = function(self, obj, sec, flags)
 		self:Show(true)
 	end)
 
-	last_parts_id = obj and obj:id() or nil
-	last_parts_sec = sec
-	last_parts_full_stats = full_stats
+	self.parts_key = { id = obj and obj:id(), sec = sec, full_stats = full_stats }
 end
