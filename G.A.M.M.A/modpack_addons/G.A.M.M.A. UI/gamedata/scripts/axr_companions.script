@@ -85,6 +85,25 @@ local function squad_on_unregister(squad, type_name)
 	companion_squads[squad.id] = nil
 end
 
+local function unassign(npc_id, item_id)
+	if not assigned_items[npc_id] then
+		return
+	end
+	assigned_items[npc_id][item_id] = nil
+	if is_empty(assigned_items[npc_id]) then
+		assigned_items[npc_id] = nil
+	end
+end
+
+-- unassign destroyed items, their ids would be picked up by new items and occupy companion weight
+local function item_on_unregister(se_obj)
+	local id = se_obj.id
+	assigned_items[id] = nil
+	for npc_id in pairs(assigned_items) do
+		unassign(npc_id, id)
+	end
+end
+
 local function squad_on_first_update(squad)
 	if (companion_squads[squad.id] ~= nil) then 
 		companion_squads[squad.id] = squad
@@ -279,6 +298,7 @@ function on_game_start()
 	RegisterScriptCallback("squad_on_first_update",squad_on_first_update)
 	RegisterScriptCallback("squad_on_npc_death",squad_on_npc_death)
 	RegisterScriptCallback("server_entity_on_unregister",squad_on_unregister)
+	RegisterScriptCallback("server_entity_on_unregister",item_on_unregister)
 	RegisterScriptCallback("on_level_changing",on_level_changing)
 	RegisterScriptCallback("save_state",save_state)
 	RegisterScriptCallback("load_state",load_state)
@@ -1373,10 +1393,7 @@ function transfer_item(item_id, npc_from, npc_to, no_snd)
 	-- from companion to player
 	else
 		if assigned_items[id_from] and assigned_items[id_from][item_id] then
-			assigned_items[id_from][item_id] = nil
-			if is_empty(assigned_items[id_from]) then
-				assigned_items[id_from] = nil
-			end
+			unassign(id_from, item_id)
 		elseif IsWeapon(item) and se_load_var(item_id, nil, "strapped_item") then -- Include player's strapped weapons
 			--
 		else
@@ -1439,9 +1456,15 @@ function is_overweight(npc, npc_id, comp_weight)
 	local curr_weight = 0
 	if assigned_items[npc_id] then
 		for id,_ in pairs(assigned_items[npc_id]) do
-			local obj = level.object_by_id(id)
-			if obj then
-				curr_weight = curr_weight + obj:weight()
+			-- count only items companion still holds, unassign the rest
+			local se_item = alife_object(id)
+			if se_item and se_item.parent_id == npc_id then
+				local obj = level.object_by_id(id)
+				if obj then
+					curr_weight = curr_weight + obj:weight()
+				end
+			else
+				unassign(npc_id, id)
 			end
 		end
 	end
@@ -1508,12 +1531,7 @@ function OnItemAfterMove(npc_id, obj, mode, bag_from)
 		
 	-- Move from NPC to actor
 	elseif (bag_from == EDDListType.iDeadBodyBag) then
-		if assigned_items[npc_id] and assigned_items[npc_id][item_id] then
-			assigned_items[npc_id][item_id] = nil
-			if is_empty(assigned_items[npc_id]) then
-				assigned_items[npc_id] = nil
-			end
-		end
+		unassign(npc_id, item_id)
 	end
 end
 
