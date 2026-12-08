@@ -63,17 +63,15 @@ This patch involved the contributions of many talented people like Jack Harris, 
 
 - 3 new soundtracks by Scorch (a French talented musician\!)  
 - 3 new soundtracks by Tristan Gentile (ex SanctusSynth)  
-- GAMMA Weapon Sounds update \- oleh5230  
-- Inventory UI sounds, MovementSFX, MSIG and Bullet and Grenade Impact Sounds updates \- oleh5230  
-- Increased NPC step sound distance limit \- oleh5230  
-- Lower music volume \- oleh5230  
-- Reduced Oleh's wind volume and better sound volume defaults  
-- K98 suppressed sound fix \- oleh5230  
+- Weapon, ambience, UI and footsteps sounds updated \- oleh5230  
+- Rain and background wind sounds reworked \- oleh5230  
+- Weapon unload sound effects added \- oleh5230  
+- Furniture placement sound effects added \- oleh5230  
 - Nearby Artefacts have an audio cue when Detector is holstered \- Jack\_Harris
 
 ## Visual
 
-- Camera Reanimation tweaks and strong headbob disabled by default \- oleh5230  
+- Camera Reanimation headbob fixed and enabled by default \- oleh5230  
 - 3D scopes transparency set to false by default  
 - Revived NPCs and companions play their getup animation before combat takes over \- TheLostInPlace  
 - Animpoint sitters stay on their seat when their job restarts \- TheLostInPlace  
@@ -91,14 +89,10 @@ This patch involved the contributions of many talented people like Jack Harris, 
 - Removed AK74 ISG from the loot pools because the animation blending is just terrible  
 - DVLs \+ Deerhunter as C tier  
 - More common base R700 \- Blerbfish  
-- Weapon reliability config update and jam probability display tweaks \- oleh5230  
-- Weapon jamming updated for Mags users \- oleh5230  
 - Silencers wear disabled by default (this needs a better gameplay system to be enabled)  
-- Sprint is no longer cancelled upon receiving hits \- oleh5230  
 - Doom-like inspection no longer cancels a reload, shot or swap when it ends \- TheLostInPlace  
 - Ammo wheel picks made while the weapon is busy wait until it is free \- TheLostInPlace  
 - Cortex scope removed as Lv2 scope, added to WP Lv4 instead with a price increase  
-- Sprint transition animations fix for unconventional HUD names \- oleh5230
 
 ## Gameplay
 
@@ -125,6 +119,7 @@ This patch involved the contributions of many talented people like Jack Harris, 
 - Barricade in Limansk Hospital removed with Spawn Overlays \- Jack\_Harris  
 - Machine gun turret logic updated: Cordon, Great Swamps, Rostok Zastava, Limansk Hospital \- Jack\_Harris  
 - Rupor at Skadovsk that plays radio got placed inside a physical Radio with Spawn Overlays \- Jack\_Harris  
+- Sprint is no longer cancelled upon receiving hits \- oleh5230  
 - Can't sell hideout furnitures to traders anymore
 
 ## Balance
@@ -143,10 +138,9 @@ This patch involved the contributions of many talented people like Jack Harris, 
   - Removed the Clear Sky exo in the south  
   - Removed exo NPCs from Agroprom \- oleh5230  
   - More Monolith spawns in Army Warehouses, AW barrier controlled by Monolith by default, AW prof smart owned by Mercs instead of Bandits  
-  - X-8 mutant spawns restored, X-8 controller spawn removed \- oleh5230  
-  - Smart terrain spawn/availability tweaks \- oleh5230  
+  - X-8 mutant spawns restored \- oleh5230  
+  - Removed initial novice squad spawns in Zaton/Jupiter \- oleh5230  
   - North NPC spawns allowed if story mode is off \- oleh5230  
-  - Mutant spawns inside bases tentative fix \- oleh5230
 
 ## Economy
 
@@ -154,7 +148,6 @@ This patch involved the contributions of many talented people like Jack Harris, 
 - 9x21 at T1 traders for factions that can have the SR1M  
 - 3DSSG kits added to traders at 100% chance  
 - Restock time back to 24h as it was before  
-- Weapon trade blacklist update \- oleh5230  
 - Yar switched to trader faction  
 - Hawaiian added to the PDA Broker list \- Jack\_Harris  
 - Better autolooter default (no guitar, tarpaulin and synth rope disassemble)
@@ -166,8 +159,6 @@ This patch involved the contributions of many talented people like Jack Harris, 
 - Map based task money rewards fix (they were doing nothing) \- Verdatim  
 - Tasks QoL Pack: tasks that found no target are not handed out anymore \- Q4ln  
 - Don't auto-assign companions when accepting the Night Mutant Hunt tasks  
-- Fix Trapper weapon fetch task \- oleh5230  
-- Recover device from poltergeist task fix \- oleh5230
 
 ## UI
 
@@ -178,6 +169,7 @@ This patch involved the contributions of many talented people like Jack Harris, 
 - Explosion and Impact res name fix in inventory  
 - Escort and guide tasks tooltip fixes  
 - Typed edit box text in options is committed on Accept and tab switch \- Abhishek Mallepalli  
+- Weapon jam probability display tweaks \- oleh5230  
 - Updated "Settings" menu hints \- oleh5230  
 - Updated and improved loadscreen tips, filled missing loadscreen IDs  
 - BHS now updates at 30 FPS by default (can be toggled off in MCM) \- Jack\_Harris  
@@ -214,7 +206,12 @@ This patch involved the contributions of many talented people like Jack Harris, 
 - Concurrent HUD motion crash fix \- sulikz  
 - Busy hands fix when dragging the swiss knife on outfits for disassembly with animations on \- zoepastellemercy  
 - Death manager: defer releasing held weapon of dont\_keep\_items NPCs (crash fix) \- Djordje Pekic  
+- Mutant spawns inside bases tentative fix \- oleh5230
+- Fix Trapper weapon fetch task \- oleh5230  
+- Recover device from poltergeist task fix \- oleh5230
 - NPC drop weapon on death fix \- oleh5230  
+- Weapon sprint transition animations fix for unconventional HUD names \- oleh5230
+- Weapon jamming script updated for Mags users \- oleh5230  
 - unjam\_motion\_mark crash/jam inspect fixes \- oleh5230  
 - aol\_anim\_transitions blacklist\_table crash fix \- oleh5230  
 - Fixes for jump aim cancel and automatic lower while on blacklist  
