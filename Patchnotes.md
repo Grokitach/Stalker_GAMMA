@@ -1,3 +1,246 @@
+# **GAMMA 0.9.5.1**
+
+## General description of the update
+
+GAMMA 0.9.5.1 is mainly a stability and performance patch following the 0.9.5 release. Future patches will be focused on adding new content (a real barter system notably for armors and actual boss fights are the top priorities).&nbsp;
+
+A big part of the work went into removing the "65k ID scans" that many scripts ran on load, on new game or even repeatedly while playing. Those scans ran through every possible object ID in the game and were a major source of stutters and longer loading times. They are now replaced by simple lookups through the alife registry, SIMBOARD and other new methods. Jack\_Harris's Anti Lag was added and later merged directly into GAMMA's files. Dynamic Anomalies, Safe Zones, the tasks generation system, emissions and psi-storms, campfires and the inventory \- all received heavy optimizations as well.
+
+NPC AI was updated and patched in many ways: better GAMMA AI schemes which notably adds tactical behavior and makes AI much less prone to standing in the open during fights or rushing the player; NPCs can now use stationary LMGs and don’t get stuck on them; NPCs can now properly execute each other without getting stuck.
+
+Really important fixes were brought to artefacts spawning which were actually bugged in 0.9.5.
+
+On the balance side: all armors are 10% lighter, Nosorogs are better across the board, anomalous fields deal twice as much damage over time but damage your gear half as much, and Artefact Hunters quests now reward T2 artefacts. Scavenging gives \~2.4x more XP so it can keep up with the other skills.
+
+Many new sounds and sound control parameters were added to the game thanks to Oleh.
+
+As usual, a lot of bugs and crashes were fixed by the community.&nbsp;
+
+This patch involved the contributions of many talented people like Jack Harris, Oleh, LostInPlace, sulikz, Verdatim, Blobfish, and of course Andtheherois for his work on 3DSSG and GIMP and Demonized for his work on the modded engine\! With my new responsibilities as a father, my modding time plummeted, so it’s good to see people that keep this project alive with the same passion that I have\! Thanks to everyone who contributed\!
+
+## Engine
+
+- STALKER-Anomaly-modded-exes-MT-TEST\_2026.11.27 by Demonized (through 2026.8.17, 2026.10.11 and 2026.11.22)  
+- scheduler\_batch\_size set to 512 by default with the newest MT exes  
+- Updated Demonized Exes settings \- oleh5230
+
+## Newly added addons
+
+- Jack Harris's Anti Lag added (updated up to v0.56, then merged into the GAMMA files)  
+- Pathfinder Clash Routing and A-life Pathing Manager \- Jack\_Harris added  
+- GAMMA AI Cleanup: Added and merged into G.A.M.M.A. AI Rework (Adds new Tactical Behavior and fixes bugs) \- Jack\_Harris  
+- Jack Harris's HUBs Tweaks v1.4 added (better performance in HUBs areas)  
+- Jack Harris's Better Knife Skinning added (Fixes bugs, and allows use of multiple knives)  
+- UI Fixes \- Jack\_Harris added  
+- Smart Melee Targeting \- Jack\_Harris added (better melee feeling)  
+- Disable Bounty Squads by Jack Harris added (This mechanic will be overhauled in the future)  
+- Weapon Armor Trading Fix \- ilrathCXV added (no more trade preset edits when adding new guns\!)  
+- Better Upgrade Tooltips \- Verdatim added  
+- Prone Fix \- Dorns added  
+- Drop Disassemble On Press \- Stimpestamp added  
+- Oleh's Fluid Weapon Draw and Reload added  
+- Oleh's NPC Footstep Sounds (Fixed NPC Footsteps) added  
+- Oleh's Streamlined Weapon VFX added  
+- G.A.M.M.A. HUD Animation Overlap Crash Fix added  
+- G.A.M.M.A. Spawn Overlays added  
+- G.A.M.M.A. Cannot Sell Guns and Armors added  
+- No Extra Gamemode Options in New Game Menu (noob-proof new game menu) \- oleh5230  
+- Craft From Stashes updated to v1.0.4 \+ GAMMA patches \- TheLostInPlace  
+- New barrier defence mission against Sin members in Zaton by Blobfish.
+
+## Enabled / Disabled addons
+
+- G.A.M.M.A. Dynamic Despawner re-enabled  
+- NPCs Die in Emissions for Real \- TheMrDemonized re-enabled by default  
+- Alife Plus and Xlib \- damian\_sirbu disabled by default  
+- Thick Russian Reticles, Authentic Reticle for 3DSS and Mark Switch disabled since they are now covered by 3DSSG and GIMP  
+- G.A.M.M.A. Snipers Remover disabled (obsolete, integrated via Spawn Overlays)  
+- G.A.M.M.A. Press Key to Drop Item disabled (replaced by Drop Disassemble On Press)  
+- Pripyat Department Store Open Doors disabled (This mod was overwritten by another DLTX, added a custom config to bypass it)  
+- Auto-Stacking Items \- Zatura disabled
+
+## Audio
+
+- 3 new soundtracks by Scorch (a French talented musician\!)  
+- 3 new soundtracks by Tristan Gentile (ex SanctusSynth)  
+- GAMMA Weapon Sounds update \- oleh5230  
+- Inventory UI sounds, MovementSFX, MSIG and Bullet and Grenade Impact Sounds updates \- oleh5230  
+- Increased NPC step sound distance limit \- oleh5230  
+- Lower music volume \- oleh5230  
+- Reduced Oleh's wind volume and better sound volume defaults  
+- K98 suppressed sound fix \- oleh5230  
+- Nearby Artefacts have an audio cue when Detector is holstered \- Jack\_Harris
+
+## Visual
+
+- Camera Reanimation tweaks and strong headbob disabled by default \- oleh5230  
+- 3D scopes transparency set to false by default  
+- Revived NPCs and companions play their getup animation before combat takes over \- TheLostInPlace  
+- Animpoint sitters stay on their seat when their job restarts \- TheLostInPlace  
+- Many campfire spots are prelit for more immersion cinematic effect (Integrated from Autolit campfires by Jack\_Harris)
+
+## Gunplay
+
+- Base Deagle tweaks, Nimble Deagle buff and Deagle upgrade trees tweaks \- Blobfish  
+- Bizon accuracy upgrade tweaks \- Blobfish  
+- Removed upgrade weights and reduced upgrade kit weight \- Blobfish  
+- MK47 damage increased to match other guns of the caliber  
+- Mosin obrez RoF fix  
+- Increased dispersion of the Kiparis OTs-2 upgrade kit  
+- Slightly increased MTS255 dispersion to avoid accuracy above 100% when upgraded  
+- Removed AK74 ISG from the loot pools because the animation blending is just terrible  
+- DVLs \+ Deerhunter as C tier  
+- More common base R700 \- Blerbfish  
+- Weapon reliability config update and jam probability display tweaks \- oleh5230  
+- Weapon jamming updated for Mags users \- oleh5230  
+- Silencers wear disabled by default (this needs a better gameplay system to be enabled)  
+- Sprint is no longer cancelled upon receiving hits \- oleh5230  
+- Doom-like inspection no longer cancels a reload, shot or swap when it ends \- TheLostInPlace  
+- Ammo wheel picks made while the weapon is busy wait until it is free \- TheLostInPlace  
+- Cortex scope removed as Lv2 scope, added to WP Lv4 instead with a price increase  
+- Sprint transition animations fix for unconventional HUD names \- oleh5230
+
+## Gameplay
+
+- Doubled damage over time of anomalous fields  
+- Halved elemental damages to helmet/armor conditions  
+- Thirst HP drain 50% \-\> 25%  
+- Bit lower transparency thresholds for NPCs so that they are a bit less dumb regarding bushes  
+- Disguise formula doesn't consider the actor move speed anymore  
+- Companions can't use RPGs anymore  
+- Emissions/psi-storms:  
+  - Pulse: longer cooldown, min 5m distance and can hide from the blast behind cover \- Jack\_Harris  
+- Artefacts changes:  
+  - Artefacts despawner restored with new logic by Jack\_Harris  
+  - Artefacts all spawn according to their field type, including perk artefacts  
+  - More gravity related artefacts in gravitational fields  
+  - Artefacts reduced weight (Fixed)  
+  - Artefacts can reach 100% condition and keep their stored condition when they respawn below full \- TheLostInPlace  
+  - Artefact display disabled in the harvester to avoid artefact duplication abuse  
+- Mutant part condition follows the knife carried now \- TheLostInPlace  
+- Separate auto-stacking between containers, and split ammo boxes in stashes merge on move and on open \- TheLostInPlace  
+- Ledge grabbing: optimized the script and fixed leaks \- Jack\_Harris  
+- Pripyat Department Store doors unlocked \- Jack\_Harris  
+- Rostok mutant arena door removed with Spawn Overlays \- Jack\_Harris  
+- Barricade in Limansk Hospital removed with Spawn Overlays \- Jack\_Harris  
+- Machine gun turret logic updated: Cordon, Great Swamps, Rostok Zastava, Limansk Hospital \- Jack\_Harris  
+- Rupor at Skadovsk that plays radio got placed inside a physical Radio with Spawn Overlays \- Jack\_Harris  
+- Can't sell hideout furnitures to traders anymore
+
+## Balance
+
+- Armors:  
+  - \-10% on all armor weights  
+  - Better Nosorogs across the board  
+  - Better Merc Wolven armor carry weight  
+  - Increased weight of SSP suits (makes weight reduction upgrade more useful)  
+  - Changed Mercenaries starting armors and costs  
+- Added grenade resistance for Sin/ISG/Monolith \- oleh5230  
+- Nosorog drop chance increased \- oleh5230  
+- Drinks rebalance  
+- Reduced some sources of OG-7B  
+- Spawns:  
+  - Removed the Clear Sky exo in the south  
+  - Removed exo NPCs from Agroprom \- oleh5230  
+  - More Monolith spawns in Army Warehouses, AW barrier controlled by Monolith by default, AW prof smart owned by Mercs instead of Bandits  
+  - X-8 mutant spawns restored, X-8 controller spawn removed \- oleh5230  
+  - Smart terrain spawn/availability tweaks \- oleh5230  
+  - North NPC spawns allowed if story mode is off \- oleh5230  
+  - Mutant spawns inside bases tentative fix \- oleh5230
+
+## Economy
+
+- SR1M added to the Loner starting loadout, upgrade kits for it added to tier 1 traders  
+- 9x21 at T1 traders for factions that can have the SR1M  
+- 3DSSG kits added to traders at 100% chance  
+- Restock time back to 24h as it was before  
+- Weapon trade blacklist update \- oleh5230  
+- Yar switched to trader faction  
+- Hawaiian added to the PDA Broker list \- Jack\_Harris  
+- Better autolooter default (no guitar, tarpaulin and synth rope disassemble)
+
+## Progression
+
+- Increased scavenging XP by \~2.4x (so that it's on par with other skills levels)  
+- Artefact Hunters quests now reward T2 artefacts  
+- Map based task money rewards fix (they were doing nothing) \- Verdatim  
+- Tasks QoL Pack: tasks that found no target are not handed out anymore \- Q4ln  
+- Don't auto-assign companions when accepting the Night Mutant Hunt tasks  
+- Fix Trapper weapon fetch task \- oleh5230  
+- Recover device from poltergeist task fix \- oleh5230
+
+## UI
+
+- Better Upgrade Tooltips \- Verdatim  
+- Outfit stat values properly reflect upgrades \- Verdatim  
+- Item tooltips size the frame to the crafting and parts lists \- TheLostInPlace  
+- New game loadout hover shows the same item stats as in game \- TheLostInPlace  
+- Explosion and Impact res name fix in inventory  
+- Escort and guide tasks tooltip fixes  
+- Typed edit box text in options is committed on Accept and tab switch \- Abhishek Mallepalli  
+- Updated "Settings" menu hints \- oleh5230  
+- Updated and improved loadscreen tips, filled missing loadscreen IDs  
+- BHS now updates at 30 FPS by default (can be toggled off in MCM) \- Jack\_Harris  
+- Dot Marks hide\_dropped\_items \= false by default to fix inaccessible items on the ground
+
+## Performance
+
+- Removed most 65k ID scans: on every load, on new game, in Safe Zones, in Anti Lag scripts and more (now using the alife registry and SIMBOARD) \- Jack\_Harris & TheLostInPlace  
+- Massive patch and optimizations for Dynamic Anomalies Overhaul \- Jack\_Harris  
+- Fixed lag from “Update Taskboard” button caused by “Measurement Task” leak \- Jack\_Harris  
+- Fix for Light Source data and “fuel” being saved every single frame \- Jack\_Harris  
+- Optimized cozy\_campfire.script, bind\_awr.script and meat\_spoiling.script \- Jack\_Harris  
+- Emission and psi-storm cover optimizations (Useful Idiots, Dynamic Emission Cover, surge rush evaluators and kill loops) \- TheLostInPlace  
+- Inventory Open Lag Reducer, Persistent Highlight, Fluid Aim, AI Rework, Sin and Mutants are Allies and disguise script optimizations \- TheLostInPlace  
+- Item tooltips keep a cache and build their containers once \- TheLostInPlace  
+- Useful Idiots keybinds skip unused keys \- TheLostInPlace  
+- Disabled useless mods that are now covered by 3DSSG and GIMP
+
+## Bugfix
+
+- Free Stalkers faction join dialog fix \- oleh5230  
+- Fix for Duty dialog about their enemies at the start of their story (Voronin dialog)  
+- Hermann and Ozersky teleport fixes, Cardan sits in his chair instead of teleporting in the middle of Jupiter \- Jack\_Harris  
+- Stalkers no longer freeze aiming at a wounded enemy lying at their feet \- TheLostInPlace  
+- Fixed tactical\_behavior kill wounded patch crashing when the scheme is enabled \- TheLostInPlace  
+- NPCs skip invalid vertex shuffles \- Jack\_Harris  
+- Fix for medics not healing limbs at 100% Temp Limb HP  
+- Fix no limb damage after healing radiation \- sulikz  
+- Fixed stash and companions overweight bypasses, stale inventory weight and wrongly occupied companion weight \- sulikz  
+- Full utilisation of npc/container inventory weight when transferring items via ‘Move All’ \- sulikz  
+- NPC carry weight display fix \+ item transfer cheese fix  
+- Companions no longer steal gun attachments \- sulikz  
+- Inventory grid placement fixes \- sulikz  
+- Concurrent HUD motion crash fix \- sulikz  
+- Busy hands fix when dragging the swiss knife on outfits for disassembly with animations on \- zoepastellemercy  
+- Death manager: defer releasing held weapon of dont\_keep\_items NPCs (crash fix) \- Djordje Pekic  
+- NPC drop weapon on death fix \- oleh5230  
+- unjam\_motion\_mark crash/jam inspect fixes \- oleh5230  
+- aol\_anim\_transitions blacklist\_table crash fix \- oleh5230  
+- Fixes for jump aim cancel and automatic lower while on blacklist  
+- ZCP: don't release squad members while iterating them \- Q4ln  
+- NPC Loot Claim remade to close the bush and Dot Marks looting holes \- Q4ln  
+- Fix stashes spawned onto recycled object IDs \- Simon Williams  
+- sim\_squad\_scripted.script:139 crash fix, money double transfer fix, guide task dismissal fix, companions not siloed even if hostile by faction \- LuLNope  
+- Autolooter fixes and improvements \- ProTriforcer  
+- FDDA Redone consumables script fix \- Verdatim  
+- Mechanized Warfare fix for spleen \- Blerbfish  
+- stalker\_neutral3a\_w\_m150 outfit drop fix \- oleh5230  
+- prop\_stove1 and prop\_stove2 section names fix \- veerserif  
+- One-shot protection against burst damage \+ protection against hideout furniture collisions \- Jack\_Harris  
+- Artefacts spawn fix in CNPP thanks to Mr\_Alex  
+- math.floor of goodwill functions to hopefully avoid certain xr\_logic 491 crashes  
+- Probable fix for "giants need a good knife"  
+- Smoke grenade crash fix  
+- Drinks DLTX fix  
+- Voiced Actor Refined MD5 detection fix for the launcher  
+- Lore text fix for the PS5-9Md light Pathfinder  
+- Haruka Skill system Russian translation fix  
+- pri\_a28\_school spawn\_greh typo fix  
+- Duty Leader bugged stash properly aligned  
+- Various typo fixes
+
+
 # **GAMMA 0.9.5**
 
 ## General description of the update
