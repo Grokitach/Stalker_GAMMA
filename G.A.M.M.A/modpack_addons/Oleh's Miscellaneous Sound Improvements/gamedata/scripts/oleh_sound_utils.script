@@ -76,8 +76,10 @@ function update_outfit()
 end
 
 total_weight = 0
+overweight = 0
 function update_weight()
     total_weight = db.actor:get_total_weight()
+    overweight = actor_status.get_overweight(true)
 end
 
 max_weight = 60
@@ -93,37 +95,6 @@ function update_actor_max_weight()
 		maxWeight = maxWeight + (c_arty and c_arty:AdditionalInventoryWeight() or 0)
 	end)
 	max_weight = maxWeight
-end
-
--- legacy methods
-function get_outfit_params()
-    return outfit
-end
-
-local cached_outfit_id = nil
-local cached_outfit_class = "default"
-function get_outfit_class()
-    local outfit = db.actor:item_in_slot(7)
-    if not outfit then return "default" end
-
-    if outfit:id() ~= cached_outfit_id then
-        local section = outfit:section()
-        if not section then return end
-        local outfit_class = SYS_GetParam(0, section, "repair_type") or "default"
-
-        if string.find(section, "proto") then
-            outfit_class = "outfit_exo_proto"
-        end
-
-        if string.find(section, "nosorog") then
-            outfit_class = "outfit_exo_nosorog"
-        end
-
-        cached_outfit_class = outfit_class
-        cached_outfit_id = outfit:id()
-    end
-
-    return cached_outfit_class
 end
 
 burn_tg = 0
@@ -154,6 +125,40 @@ function is_actually_grass(material)
     return false
 end
 
+-------------------
+-- legacy methods
+-------------------
+
+function get_outfit_params()
+    return outfit
+end
+
+local cached_outfit_id = nil
+local cached_outfit_class = "default"
+function get_outfit_class()
+    local outfit = db.actor:item_in_slot(7)
+    if not outfit then return "default" end
+
+    if outfit:id() ~= cached_outfit_id then
+        local section = outfit:section()
+        if not section then return end
+        local outfit_class = SYS_GetParam(0, section, "repair_type") or "default"
+
+        if string.find(section, "proto") then
+            outfit_class = "outfit_exo_proto"
+        end
+
+        if string.find(section, "nosorog") then
+            outfit_class = "outfit_exo_nosorog"
+        end
+
+        cached_outfit_class = outfit_class
+        cached_outfit_id = outfit:id()
+    end
+
+    return cached_outfit_class
+end
+
 function on_game_start()
     RegisterScriptCallback("on_key_hold", freelook_hold)
     RegisterScriptCallback("on_key_release", freelook_release)
@@ -165,17 +170,16 @@ function on_game_start()
     RegisterScriptCallback("actor_on_item_drop", update_outfit)
     RegisterScriptCallback("actor_on_first_update", update_outfit)
 
+    if actor_status.get_overweight then
     RegisterScriptCallback("actor_item_to_slot", update_weight)
     RegisterScriptCallback("actor_item_to_ruck", update_weight)
     RegisterScriptCallback("actor_on_item_drop", update_weight)
     RegisterScriptCallback("actor_on_first_update", update_weight)
+    end
 
-    RegisterScriptCallback("actor_item_to_slot", update_actor_max_weight)
-    RegisterScriptCallback("actor_item_to_belt", update_actor_max_weight)
-    RegisterScriptCallback("actor_on_first_update", update_actor_max_weight)
-
-    RegisterScriptCallback("actor_on_item_drop", update_weight)
-    RegisterScriptCallback("actor_item_to_ruck", update_weight)
+    -- RegisterScriptCallback("actor_item_to_slot", update_actor_max_weight)
+    -- RegisterScriptCallback("actor_item_to_belt", update_actor_max_weight)
+    -- RegisterScriptCallback("actor_on_first_update", update_actor_max_weight)
 
     RegisterScriptCallback("actor_on_before_hit", actor_on_before_hit)
 
