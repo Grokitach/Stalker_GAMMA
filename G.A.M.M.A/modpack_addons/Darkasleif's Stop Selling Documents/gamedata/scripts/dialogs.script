@@ -112,6 +112,12 @@ function drx_sl_actor_can_change_this_faction( a, b )
 		end
 	end
 
+	-- oleh5230
+	-- Special handling for Sidorovich (technically a mutant)
+	if npc and npc:name() == "esc_m_trader" then
+		npc_faction = "stalker"
+	end
+
 	-- Get player faction:
 	local actor_faction = get_actor_true_community()
 	
@@ -655,6 +661,10 @@ function text_npc_has_task(a,b)
 		local cond = xr_logic.parse_condlist(db.actor,"task_manager","condlist",on_job_descr)
 		if (cond) then 
 			xr_logic.pick_section_from_condlist(db.actor,db.actor,cond)
+		end
+		if (blacklist_helper and blacklist_helper.TaskBlacklist[task_id]) then
+			table.remove(axr_task_manager.available_tasks[npc:id()],1)
+			return text_npc_has_task(a,b)
 		end
 	end
 	
@@ -1361,7 +1371,14 @@ function relocate_money(victim, num, type)
 			if victim == nil then
 				printf("Couldn't relocate money to NULL")
 			end
-			db.actor:transfer_money(num, victim)
+
+      -- guard against double transferring money if victim is actor
+      -- this should be fixed in-engine at CScriptGameObject::TransferMoney(int money, CScriptGameObject* pForWho) but i'm too lazy to do a PR there
+      if victim == db.actor then
+        db.actor:give_money(-num)
+      else
+        db.actor:transfer_money(num, victim)
+      end
 			-- game_stats.money_quest_update(-num)
 		end
 		news_manager.relocate_money(db.actor, type, num)

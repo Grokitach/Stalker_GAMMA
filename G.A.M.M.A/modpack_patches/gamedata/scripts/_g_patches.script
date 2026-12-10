@@ -2,6 +2,12 @@
 
 _G.MODDED_EXES_VERSION = get_modded_exes_version()
 
+-- Cache device
+local device_ = device()
+_G.device = function()
+	return device_
+end
+
 -- IMPORTS
 local string_find 	= string.find
 local string_format	= string.format
@@ -58,7 +64,7 @@ _G.convert_class_name = function(obj)
 	end
 end
 
--- èñïîëüçóåòñÿ äëÿ âûÿâëåíèÿ ñèãíàòóð ôóíêöèé êîòîðûå çàëîæåíû â xr_conditions
+-- Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐµÑ‚ÑÑ Ð´Ð»Ñ Ð²Ñ‹ÑÐ²Ð»ÐµÐ½Ð¸Ñ ÑÐ¸Ð³Ð½Ð°Ñ‚ÑƒÑ€ Ñ„ÑƒÐ½ÐºÑ†Ð¸Ð¹ ÐºÐ¾Ñ‚Ð¾Ñ€Ñ‹Ðµ Ð·Ð°Ð»Ð¾Ð¶ÐµÐ½Ñ‹ Ð² xr_conditions
 _G.printf_xrscript = function(fmt, ...)
 	log(debug.traceback(1))
 	printf(fmt, ...)
@@ -93,6 +99,46 @@ _G.str_explode_lim = function(str, sep, n, plain)
 		t[#t + 1] = rest_s
 	end
 	return t
+end
+
+-- Better print_table function
+_G.print_table = function(table, subs)
+        local sub
+        if subs ~= nil then
+                sub = subs
+        else
+                sub = ""
+        end
+        printf(sub.."{")
+        for k,v in pairs(table) do
+                if type(v) == "table" then
+                        if (not next(v)) then
+                                printf(sub.."%s = {},", tostring(k))
+                        else
+                                printf(sub.."%s = ", tostring(k))
+                                print_table(v, sub.."    ")
+                        end
+                elseif type(v) == "function" then
+                        printf(sub.."%s = \"func\",", tostring(k))
+                elseif type(v) == "userdata" then
+                        if (v.x and v.y and v.z and v.w) then --vector4
+                                printf(sub.."%s = (%s, %s, %s, %s),", tostring(k), tostring(v.x), tostring(v.y), tostring(v.z), tostring(v.w))
+                        elseif (v.r and v.g and v.b and v.a) then --color
+                                printf(sub.."%s = (R:%s, G:%s, B:%s, A:%s),", tostring(k), tostring(v.r), tostring(v.g), tostring(v.b), tostring(v.a))
+                        elseif (v.x and v.y and v.z) then --vector3
+                                printf(sub.."%s = (%s, %s, %s),", tostring(k), tostring(v.x), tostring(v.y), tostring(v.z))
+                        elseif (v.x and v.y) then --vector2
+                                printf(sub.."%s = (%s, %s),", tostring(k), tostring(v.x), tostring(v.y))
+                        else
+                                printf(sub.."%s = \"userdata\",", tostring(k))
+                        end
+                elseif type(v) == "string" then
+                        printf(sub.."%s = \"%s\",", tostring(k), tostring(v))
+                else
+                        printf(sub.."%s = %s,", tostring(k), tostring(v))
+                end
+        end
+        printf(sub.."},")
 end
 
 -- Inserts character into string
@@ -263,6 +309,17 @@ _G.throttle = function(func, tg_throttle)
     end
 end
 
+-- Do function once
+_G.doOnce = function(func)
+	local canDo = true
+	return function(...)
+		if canDo then
+			func(...)
+			canDo = false
+		end
+	end
+end
+
 _G.print_tip = function(text, ...)
     local text = tostring(text)
     printf(text, ...)
@@ -412,15 +469,41 @@ _G.sort_func_values_length_descend = function(t, a, b)
 	return #t[a] > #t[b]
 end
 
+-- Send additional arguments to axr_main.callback_set
+_G.RegisterScriptCallback = function(name, func_or_userdata, ...)
+	axr_main.callback_set(name, func_or_userdata, ...)
+end
+
+_G.CALLBACKS_PRE = 0
+_G.CALLBACKS_NORMAL = 1
+_G.CALLBACKS_POST = 2
+_G.RegisterScriptCallbackPre = function(name, func_or_userdata, before_funcs, after_funcs, ...)
+	axr_main.callback_set(name, func_or_userdata, before_funcs, after_funcs, CALLBACKS_PRE, ...)
+end
+_G.RegisterScriptCallbackPost = function(name, func_or_userdata, before_funcs, after_funcs, ...)
+	axr_main.callback_set(name, func_or_userdata, before_funcs, after_funcs, CALLBACKS_POST, ...)
+end
+
 -- Additional params for callbacks
 -- Called on CHudItem Motion Mark
-_G.CHudItem__OnMotionMark = function(state, mark, obj, owner)
-	SendScriptCallback("actor_on_hud_animation_mark", state, mark, obj, owner)
+_G.CHudItem__OnMotionMark = function(state, mark, obj, owner, mark_start, mark_end)
+	SendScriptCallback("actor_on_hud_animation_mark", state, mark, obj, owner, mark_start, mark_end)
 end
 
 _G.CHudItem__PlayHUDMotion = function(anm_table, obj, owner)
 	SendScriptCallback("actor_on_hud_animation_play", anm_table, obj, owner)
 	return anm_table
+end
+
+-- Device attach/detach callbacks
+AddScriptCallback("actor_on_device_attach")
+_G.CCustomDevice__on_a_hud_attach = function()
+        SendScriptCallback("actor_on_device_attach")
+end
+
+AddScriptCallback("actor_on_device_detach")
+_G.CCustomDevice__on_b_hud_detach = function()
+        SendScriptCallback("actor_on_device_detach")
 end
 
 -- Disable caching of ini values to utilize engine functions and reduce memory footprint
@@ -1404,13 +1487,20 @@ _G.MinHeap = function(order, copyFrom)
 	end
 
 	self.rebuild = function(self)
-		empty_table(self.__indices)
-		local n = #self.__data
+		local heap = self.__data
+		local indices = self.__indices
+		empty_table(indices)
+		local n = #heap
 	    
 	    -- Floyd's Build-Heap algorithm:
 	    -- We start from the last non-leaf node (n/2) and sift down to the root.
 	    for i = math_floor(n / 2), 1, -1 do
 	        self:sift_down_index(i)
+	    end
+
+	    -- Ensure every node has an index, including leaves that never moved during heapify.
+	    for i = 1, n do
+	    	indices[heap[i]] = i
 	    end
 
 	    return self

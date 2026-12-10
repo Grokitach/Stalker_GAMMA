@@ -95,6 +95,7 @@ options = {
 		{ id= "fov"  		           ,type= "track"    ,val= 2	,cmd= "fov"							,min= 5    ,max= 150  ,step= 1 },
 		{ id= "hud_fov"  	           ,type= "track"    ,val= 2	,cmd= "hud_fov"						,min= 0.1  ,max= 1    ,step= 0.01 },
 		{ id= "screen_mode"            ,type= "radio_h"  ,val= 2	,curr= {curr_screen_mode} 			,content= {{1,"fullscreen"} , {2,"borderless"} , {3,"windowed"}} 	,functor = {func_screen_mode}		},
+		{ id= "screen_mode_settings_hint"		,type= "desc"    ,text= "ui_mm_desc_screen_mode_settings_hint"			 ,clr= {255,200,75,75}	,precondition= {borderless_enabled,}	},
 		{ id= "lighting"  		       ,type= "button"   ,functor_ui= {start_lighting_ui}  				,precondition= {level_present}		,precondition_1= {for_renderer,"renderer_r2a","renderer_r2","renderer_r2.5","renderer_r3","renderer_r4"}    },
 },},
 	--,presets= {"video_extreme","video_high","video_default","video_low","video_minimum"}
@@ -260,12 +261,13 @@ options = {
 		{ id= "caption"               	,type= "radio_v"  ,val= 0	,def= "none" 	 ,content={ {"none"},{"storyonly"},{"all"} }	},
 	},},
 	{ id= "environment"  	,sh=true ,gr={
-		{ id= "slide_sound"				,type= "slide"	  ,link= "ui_options_slider_sound_environment"	 ,text= "ui_mm_title_sound_environment"		,size= {512,50}		},
+		{ id= "hint_gunfire_volume"    	,type= "desc"     ,text= "ui_mm_hint_gunfire_volume"			,clr= {255,125,175,200}	,precondition = {oleh_sounds_mcm_exists}	},
+		{ id= "slide_sound"				,type= "slide"	  ,link= "ui_options_slider_sound_environment"	 ,text= "ui_mm_title_sound_environment"		,size= {512,50}	,precondition = {oleh_sounds_mcm_not_exists}},
 
-		{ id= "ambient_volume"   	   ,type= "track"    ,val= 2	,def= 1	    	,min= 0     ,max= 1     ,step= 0.1	},
-		{ id= "wind_sound"	           ,type= "check"    ,val= 1	,def= true },
-		{ id= "breathing_sound"	       ,type= "check"    ,val= 1	,def= true },
-		{ id= "helmet_rain_sound"	   ,type= "check"    ,val= 1	,def= true },
+		{ id= "ambient_volume"   	   ,type= "track"    ,val= 2	,def= 1	    	,min= 0     ,max= 1     ,step= 0.1	,precondition = {oleh_sounds_mcm_not_exists}},
+		{ id= "wind_sound"	           ,type= "check"    ,val= 1	,def= true ,precondition = {oleh_sounds_mcm_not_exists}},
+		{ id= "breathing_sound"	       ,type= "check"    ,val= 1	,def= true ,precondition = {oleh_sounds_mcm_not_exists}},
+		{ id= "helmet_rain_sound"	   ,type= "check"    ,val= 1	,def= true ,precondition = {oleh_sounds_mcm_not_exists}},
 	},},
 	{ id= "radio"  			,sh=true ,gr={
 		{ id= "slide_radio"			       		  ,type= "slide"	 ,link= "ui_options_slider_radio"	 ,text= "ui_mm_title_sound_radio"		,size= {512,50}		},
@@ -438,6 +440,7 @@ options = {
 		{ id= "offline_combat"  		,type= "list"    ,val= 0  ,def= "full" 	 ,content= {{"full","full"} , {"on_smarts_only","on_smarts_only"}, {"off","off"}} },
 		{ id= "excl_dist"  				,type= "list"    ,val= 2  ,def= 75 	 	 ,content= {{0} , {25} , {50} , {75} , {100}}	,no_str= true  },
 		{ id= "dynamic_anomalies"        ,type= "check"    ,val= 1	,def= true	 },
+		{ id= "dynamic_relations_settings_hint"  ,type= "desc"     ,text= "ui_mm_desc_dynamic_relations_settings_hint"		,clr= {255,200,75,75}	},
 		{ id= "dynamic_relations"        ,type= "check"    ,val= 1	,def= false	 },
 		{ id= "war_goodwill_reset"    	 ,type= "check"    ,val= 1	,def= false	 },
 		{ id= "heli_engine_sound"    	 ,type= "check"    ,val= 1	,def= false	 },
@@ -880,6 +883,39 @@ function gunfire_volume_exists()
 	else
 		return false
 	end
+end
+
+function oleh_sounds_mcm_exists()
+	if oleh_sounds_mcm then
+		return true
+	else
+		return false
+	end
+end
+
+function oleh_sounds_mcm_not_exists()
+	if oleh_sounds_mcm then
+		return false
+	else
+		return true
+	end
+end
+
+function borderless_enabled()
+	local val = 0
+	local sm = get_console_cmd(0, "rs_screenmode")
+	if (sm == "fullscreen") then
+		val = 1
+	elseif (sm == "borderless") then
+		val = 2
+	else
+		val = 3
+	end
+
+	-- if val == 2 then
+	-- 	return true
+	-- end
+	return false
 end
 -- oleh5230 end
 
@@ -1408,6 +1444,7 @@ function UIOptions:Reset_opt(curr_tree, path, flags)
 	flags = flags or {}
 	local xml = self.xml
 	self.scroll_opt:Clear()
+	empty_table(self._Input) -- controls are gone; Flush_Inputs must already have run if wanted
 	
 	-- If options tree has a precondition that must be met, don't show it if it returns false
 	if curr_tree.precondition and (not exec(unpack(curr_tree.precondition))) then
@@ -1453,7 +1490,6 @@ function UIOptions:Reset_opt(curr_tree, path, flags)
 		empty_table(self._Cap)
 		empty_table(self._Check)
 		empty_table(self._List)
-		empty_table(self._Input)
 		empty_table(self._Track)
 		empty_table(self._Radio)
 		
@@ -1786,6 +1822,9 @@ function UIOptions:Register_Input(xml, handler, path, opt, v, flags)
 	-- Register
 	local id_ctrl = self:Stacker(path, opt, v)
 	
+	-- Edit boxes only commit on Enter/Tab/capture loss; keep them so Flush_Inputs can read uncommitted text
+	self._Input[id_ctrl] = { ctrl = ctrl, path = path, opt = opt, v = v, shown = value }
+	
 	self:Register(ctrl, id_ctrl)
 	local _wrapper = function(handler) -- we need wrapper in order to pass ctrl to method
 		self:Callback_Input(ctrl, path, opt, v)
@@ -1812,6 +1851,21 @@ function UIOptions:Callback_Input(ctrl, path, opt, v)
 	
 	self:CacheValue(path, opt, value, v)
 	ctrl:SetText(value)
+end
+
+-- Commit text typed into edit boxes that never received Enter/Tab. Must run while the controls
+-- still exist: before scroll_opt:Clear() on a tab switch and before Unregister_UI on accept.
+function UIOptions:Flush_Inputs()
+	for _, t in pairs(self._Input) do
+		local id = cc(t.path, t.opt)
+		local ref = opt_temp[id]
+		if (ref == nil) then
+			ref = t.shown
+		end
+		if (t.ctrl:GetText() ~= tostring(ref)) then
+			self:Callback_Input(t.ctrl, t.path, t.opt, t.v)
+		end
+	end
 end
 
 function UIOptions:Register_Track(xml, handler, path, opt, v, flags)
@@ -2163,6 +2217,7 @@ function UIOptions:Callback_Tree(tr, path, group, ctrl, i)
 		
 	-- If its an option list, show it
 	if group.sh then
+		self:Flush_Inputs() -- keep text typed on the tab we are leaving
 		self:Reset_opt(group, path)
 		
 		-- Caching current options
@@ -2440,6 +2495,8 @@ function UIOptions:OnButton_Cancel()
 end
 
 function UIOptions:On_Accept()
+	self:Flush_Inputs() -- pick up edit boxes the player typed in without pressing Enter
+	
 	for id, val in pairs(opt_temp) do
 	
 		local v = self:GetOption(id)
@@ -2554,6 +2611,7 @@ function UIOptions:On_Cancel()
 	self.Keybinds_Shown = false
 	
 	Unregister_UI("UIOptions")
+	empty_table(self._Input)
 end
 
 function UIOptions:On_Discard()

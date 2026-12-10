@@ -6,145 +6,155 @@ local wai_added = {}
 local wai_overrides = {}
 local wai_deletions = {}
 
-local first_update = true
+local XMLP
+local sync_cursor = utils_xml.sync_cursor
 
 local try = try or function(func, ...)
 	local status, error_or_result = pcall(func, ...)
 	if not status then
 		printf(error_or_result)
 		return false, status, error_or_result
-	else
-		return error_or_result, status
 	end
+	return error_or_result, status
 end
-
-
-local XMLP
-local sync_cursor           = utils_xml.sync_cursor
 
 og_info_item_init = utils_ui.UIInfoItem.__init
 utils_ui.UIInfoItem.__init = function(self, owner, delay)
 	og_info_item_init(self, owner, delay)
 
---[[ 	if not self.xml then
-		XMLP = CScriptXmlInit()
-		XMLP:ParseFile("utils.xml")
-		self.xml = XMLP
-	end ]]
-	self.xml = self.xml or (function()
+	if not self.xml then
 		if not XMLP then
 			XMLP = CScriptXmlInit()
 			XMLP:ParseFile("utils.xml")
 		end
-		return XMLP
-	end)()
-	
-	first_update = true
+		self.xml = XMLP
+	end
+
 	self.CC = self.CC or {}
 
 	self.cont_to_str = {
 		recipes = "st_craft_unlocks",
 		cooking = "st_cook_used_for",
 	}
-	
-	--Recipes
-	self.recipes          = self.xml:InitStatic("item_info:ammo_type", self.dialog)
-	self.recipes_txt      = self.xml:InitTextWnd("item_info:ammo_type:cap_ammo_used_type", self.dialog)
 
-	-- Cooking
-	self.cooking          = self.xml:InitStatic("item_info:ammo_type", self.dialog)
-	self.cooking_txt      = self.xml:InitTextWnd("item_info:ammo_type:cap_ammo_used_type", self.dialog)
+	self.recipes = self.xml:InitStatic("item_info:ammo_type", self.dialog)
+	self.recipes_txt = self.xml:InitTextWnd("item_info:ammo_type:cap_ammo_used_type", self.dialog)
+
+	self.cooking = self.xml:InitStatic("item_info:ammo_type", self.dialog)
+	self.cooking_txt = self.xml:InitTextWnd("item_info:ammo_type:cap_ammo_used_type", self.dialog)
+
+	self.cont_home = {}
+	for cont, _ in pairs(self.cont_to_str) do
+		local pos = self[cont]:GetWndPos()
+		self.cont_home[cont] = { x = pos.x, y = pos.y, h = self[cont]:GetHeight() }
+	end
+	self.cont_cc = {}
 end
 
 utils_ui.UIInfoItem.AddRecipesContainer = function(self, offset, tbl, cont)
 	if not self.cont_to_str[cont] then return end
 
-	local xml = self.xml
-	self[cont] = xml:InitStatic("item_info:ammo_type", self.dialog)
+	local home = self.cont_home[cont]
+	local w = self.frame:GetWidth() - home.x * 2 - 32
+	self[cont]:SetWndPos(vector2():set(home.x, home.y))
+	self[cont]:SetWndSize(vector2():set(w, home.h))
+	self[cont]:Show(true)
 
-	local size = {
-		x = self.frame:GetWidth(),
-		y = self.frame:GetHeight(),
-	}
-	local pos = self[cont]:GetWndPos()
-	local size_recipes = {
-		x = self[cont]:GetWidth(),
-		y = self[cont]:GetHeight(),
-	}
+	-- One container per tooltip, rebuilt in place since the engine never frees its cells
+	local cc = self.cont_cc[cont]
+	if not cc then
+		cc = utils_ui.UICellContainer("item_info_recipes_container", self, nil, "item_info:ammo_type:static_ammo_type1", self[cont])
+		cc.showcase = true
+		cc.can_select = false
+		cc.disable_bar = true
+		cc.disable_drag = true
+		cc.disable_highlight = true
+		cc.disable_info = true
+		cc.disable_scroll = true
+		cc.disable_scroll_dragdrop = true
+		cc.disable_stack = true
+		cc:EnableScrolling(false)
+		self.cont_cc[cont] = cc
+	end
 
-	local new_size = {
-		x = size.x - pos.x * 2 - 32, -- MINUS HERE to prevet icons to go out the right side of the tooltip
-		y = size_recipes.y
-	}
+	cc.prof:SetWndSize(vector2():set(w, home.h))
+	utils_xml.sync_size(cc.prof, self[cont], 0, offset)
+	utils_xml.sync_size(cc.prof, cc.scroll)
+	cc:SetGridSpecs(35, 5)
 
-	self[cont]:SetWndSize(vector2():set(new_size.x, new_size.y))
+	cc:Reinit(tbl)
+	cc:AdjustHeightToCell()
 
-	self.CC[cont] = utils_ui.UICellContainer("item_info_recipes_container", self, nil, "item_info:ammo_type:static_ammo_type1", self[cont])
-	self.CC[cont].showcase      		= true
-	self.CC[cont].can_select	   		= false
-	self.CC[cont].disable_bar         = true
-	self.CC[cont].disable_drag  		= true
-	self.CC[cont].disable_highlight   = true
-	self.CC[cont].disable_info        = true
-	self.CC[cont].disable_scroll      = true
-	self.CC[cont].disable_scroll_dragdrop = true
-	self.CC[cont].disable_stack	     = true
-	self.CC[cont]:EnableScrolling(false)
-
-	self.CC[cont].prof:SetWndSize(vector2():set(new_size.x, new_size.y))
-	utils_xml.sync_size(self.CC[cont].prof, self[cont], 0, offset)
-	utils_xml.sync_size(self.CC[cont].prof , self.CC[cont].scroll)
-	self.CC[cont]:SetGridSpecs(35, 5)
-
-	self.CC[cont]:Reinit(tbl)
-	self.CC[cont]:AdjustHeightToCell()	
-
-	utils_xml.sync_size(self.CC[cont].prof, self[cont], 0, offset)
-	self[cont]:SetAutoDelete(true)
-	self:SyncRecipesText(false, cont)	
+	utils_xml.sync_size(cc.prof, self[cont], 0, offset)
+	self.CC[cont] = cc
+	self:SyncRecipesText(false, cont)
 end
 
-utils_ui.UIInfoItem.MoveRecipesRightVertical = function(self, offset, tbl, cont)
+-- Parts belong to the hovered item only for weapons and outfits, otherwise they are left over from the last item
+local function own_parts(self, sec)
+	local typ = sec and self:GetType(sec)
+	return (typ == "weapon" or typ == "outfit") and self.parts or nil
+end
+
+-- Top of the free space in the right column, below whatever already sits there
+local function right_top(self, parts, cont)
+	local half = self.frame:GetWidth() / 2
+	local y = self.stats_dialog:GetWndPos().y
+	for _, name in ipairs({ "part", "recipes", "cooking" }) do
+		local ele = name == "part" and parts or self[name]
+		local cc = self.CC[name]
+		if name ~= cont and ele and cc and ele:IsShown() and ele:GetWndPos().x >= half then
+			y = math.max(y, ele:GetWndPos().y + cc.prof:GetWndPos().y + cc.prof:GetHeight() + 10)
+		end
+	end
+	return y
+end
+
+-- Lowest shown element in the left column
+local function left_bottom(self, parts)
+	local half = self.frame:GetWidth() / 2
+	local best = self.desc
+	local best_y = self.desc:GetWndPos().y + self.desc:GetHeight()
+	for _, ele in ipairs({ self.stats_dialog, self.ammo, parts or false, self.recipes, self.cooking }) do
+		if ele and ele:IsShown() then
+			local pos = ele:GetWndPos()
+			local y = pos.y + ele:GetHeight()
+			if pos.x < half and y > best_y then
+				best, best_y = ele, y
+			end
+		end
+	end
+	return best
+end
+
+-- Sizes the frame to hold both columns
+local function fit_frame(self, parts)
+	local lb = left_bottom(self, parts)
+	local h = math.max(lb:GetWndPos().y + lb:GetHeight(), right_top(self, parts) - 10) + 10
+	self.frame:SetWndSize(vector2():set(self.frame:GetWidth(), math.max(h, 300)))
+end
+
+utils_ui.UIInfoItem.MoveRecipesRightVertical = function(self, offset, tbl, cont, text, parts)
 	if not self.cont_to_str[cont] then return end
 
-	local frame_size = {x = self.frame:GetWidth(), y = self.frame:GetHeight()}
-	local recipes_pos = self[cont]:GetWndPos()
-	local recipes_size = {x = self[cont]:GetWidth(), y = self[cont]:GetHeight()}
-	local stats_dialog_pos = self.stats_dialog:GetWndPos()
-	
-	local new_pos = {
-		x = frame_size.x - stats_dialog_pos.x - 125,
-		y = stats_dialog_pos.y
-	}
+	local frame_h = self.frame:GetHeight()
+	local stats_pos = self.stats_dialog:GetWndPos()
 
-	local new_size = {
-		x = 100,
-		y = frame_size.y
-	}
+	self[cont]:SetWndPos(vector2():set(self.frame:GetWidth() - stats_pos.x - 125, right_top(self, parts, cont)))
+	self[cont]:SetWndSize(vector2():set(100, frame_h))
 
-	self[cont]:SetWndPos(vector2():set(new_pos.x, new_pos.y))
-	self[cont]:SetWndSize(vector2():set(new_size.x, new_size.y))
-	self.CC[cont].prof:SetWndSize(vector2():set(new_size.x, new_size.y))
-	utils_xml.sync_size(self.CC[cont].prof, self[cont], 0, offset)
-	utils_xml.sync_size(self.CC[cont].prof , self.CC[cont].scroll)
-	self.CC[cont]:SetGridSpecs(35, 5)
+	local cc = self.CC[cont]
+	cc.prof:SetWndSize(vector2():set(100, frame_h))
+	utils_xml.sync_size(cc.prof, self[cont], 0, offset)
+	utils_xml.sync_size(cc.prof, cc.scroll)
+	cc:SetGridSpecs(35, 5)
 
-	self.CC[cont]:Reinit(tbl)
-	self.CC[cont]:AdjustHeightToCell()	
-	self.CC[cont]:AdjustWidthToCell()	
+	cc:Reinit(tbl)
+	cc:AdjustHeightToCell()
+	cc:AdjustWidthToCell()
 
-	utils_xml.sync_size(self[cont] , self.CC[cont].scroll)
-
-	-- local fnt = GetFontSmall()
-	-- for idx, ci in pairs(self.CC[cont].cell) do
-	-- 	if ci:IsShown() then
-	-- 		local con = utils_item.get_cond_static(ci.flags.info)
-	-- 		local clr = utils_xml.get_color_con(ci.flags.info, true)
-	-- 		ci:Add_CustomText( con, nil, nil, clr, fnt)
-	-- 	end
-	-- end
-
-	self:SyncRecipesText(true, cont)
+	utils_xml.sync_size(self[cont], cc.scroll)
+	self:SyncRecipesText(true, cont, text)
 end
 
 function sanitizeText(str)
@@ -154,133 +164,108 @@ end
 utils_ui.UIInfoItem.SyncRecipesText = function(self, vertical, cont, text)
 	if not self.cont_to_str[cont] then return end
 
-	local str = text and gc(text) or gc(self.cont_to_str[cont])
-	str = sanitizeText(str)
+	local str = sanitizeText(gc(text or self.cont_to_str[cont]))
 	local pos = self[cont]:GetWndPos()
-	self[cont.."_txt"]:SetText(str)
-	self[cont.."_txt"]:Show(true)
+	local txt_wnd = self[cont .. "_txt"]
+	txt_wnd:SetText(str)
+	txt_wnd:Show(true)
+
 	if vertical then
-		local recipes_txt_pos = self.stats_dialog:GetWndPos()
-		self[cont.."_txt"]:SetWndPos(vector2():set(pos.x, recipes_txt_pos.y))
-		self[cont.."_txt"]:SetWndSize(vector2():set(self.frame:GetWidth() - pos.x - 16, self.ammo_cap:GetHeight()))
-		self[cont.."_txt"]:SetTextAlignment(2)
+		txt_wnd:SetWndPos(vector2():set(pos.x, pos.y))
+		txt_wnd:SetWndSize(vector2():set(self.frame:GetWidth() - pos.x - 16, self.ammo_cap:GetHeight()))
+		txt_wnd:SetTextAlignment(2)
 	else
-		local recipes_txt_pos = self.desc:GetWndPos()
-		self[cont.."_txt"]:SetWndSize(vector2():set(self.desc:GetWidth(), self.desc:GetHeight()))
-		self[cont.."_txt"]:SetWndPos(vector2():set(recipes_txt_pos.x, pos.y))
-		self[cont.."_txt"]:SetTextAlignment(0)
+		txt_wnd:SetWndSize(vector2():set(self.desc:GetWidth(), self.desc:GetHeight()))
+		txt_wnd:SetWndPos(vector2():set(self.desc:GetWndPos().x, pos.y))
+		txt_wnd:SetTextAlignment(0)
 	end
 end
 
 utils_ui.UIInfoItem.RemoveRecipesContainer = function(self, cont)
 	self[cont]:Show(false)
 	self.CC[cont] = nil
-	self[cont.."_txt"]:Show(false)
+	self[cont .. "_txt"]:Show(false)
 end
 
-og_info_item_update = utils_ui.UIInfoItem.Update
-utils_ui.UIInfoItem.Update = function(self, obj, sec, flags)
-	-- Monkey patch part
-	og_info_item_update(self, obj, sec, flags)
-	
-	if not get_config("use_icons") then
-        for k, v in pairs(self.cont_to_str) do
-            self:RemoveRecipesContainer(k)
-        end
-        return
-    end
+local function clamp_overflow(self, offset, tbl, cont, text, parts)
+	if self.frame:GetHeight() > 768 then
+		self:MoveRecipesRightVertical(offset, tbl, cont, text, parts)
+		fit_frame(self, parts)
+	end
+end
 
-	if not self:Pass(obj, sec) then
-		self:Show(false)
-		first_update = true
+-- Adds a container under the lowest element of the left column and moves it right when the tooltip outgrows the screen
+local function add_container(self, offset, clamp_offset, tbl, cont, text, parts)
+	local above = left_bottom(self, parts)
+	self:AddRecipesContainer(offset, tbl, cont)
+	self:Sync_Finale(true, above, self[cont], self.frame, 10)
+	self:SyncRecipesText(false, cont, text)
+	clamp_overflow(self, clamp_offset, tbl, cont, text, parts)
+end
+
+function info_item_update(self, obj, sec, flags)
+	og_info_item_update(self, obj, sec, flags)
+
+	if not get_config("use_icons") then
+		for k, _ in pairs(self.cont_to_str) do
+			self:RemoveRecipesContainer(k)
+		end
+		self.recipes_key = nil
 		return
 	end
 
-	-- item info box is shown at cursor
-	sync_cursor(self.dialog, self.frame, 0, 0)
-	
-	-- no need to process if it's same item
-	if not first_update then 
-		if obj then
-			if obj:id() == self.id then
-				self:Show(true)
-				return
-			end
-		elseif sec then
-			if sec == self.section then
-				self:Show(true)
-				return
-			end
-		end
+	if not self:Pass(obj, sec) then
+		self:Show(false)
+		self.recipes_key = nil
+		return
 	end
 
-	-- Recipes, displaying new info part
+	local full_stats = ui_inventory.show_full_stats and true or false
+	local key = self.recipes_key
+	if key and (full_stats == key.full_stats) and ((obj and obj:id() == key.id) or ((not obj) and sec and sec == key.sec)) then
+		-- The parts list and full stats resize the frame every frame, so refit it after them
+		if self.recipes:IsShown() or self.cooking:IsShown() then
+			fit_frame(self, own_parts(self, obj and obj:section() or sec))
+		end
+		sync_cursor(self.dialog, self.frame, 0, 0)
+		self:Show(true)
+		return
+	end
+
+	sec = obj and obj:section() or sec
+
 	try(function()
-		-- Container name, must be defined in _init monkeypatch
-		local container_name = "recipes"
+		self:RemoveRecipesContainer("recipes")
+		self:RemoveRecipesContainer("cooking")
 
-		-- Remove container first for proper update
-		self:RemoveRecipesContainer(container_name)
-
-		-- Get all possible items to display
 		local recipes = getCraftableItems(sec)
 		local cooking = getCookableItems(sec)
+		local parts = own_parts(self, sec)
 
-		-- If item table isnt empty
-		if is_not_empty(recipes) then 
-			-- Convert to plain array
+		if is_not_empty(recipes) then
 			local t = {}
-			for k, v in pairs(recipes) do
-				t[#t+1] = k
+			for k, _ in pairs(recipes) do
+				t[#t + 1] = k
 			end
 
-			-- Add new container for icons. Check if next container of items is possible to be displayed and adjust offset accordingly
-			self:AddRecipesContainer(is_not_empty(cooking) and 16 or 40, t, container_name)
-
-			-- Synchronize tooltip height and place container in the tooltip
-			-- If stats container (weapons, outfits) is displayed, then put the container after it, otherwise put after description
-			self:Sync_Finale( true, (self.parts and self.parts:IsShown() and self.parts) or self.stats_dialog:IsShown() and self.stats_dialog or self.desc, self[container_name], self.frame, 10 )
-
-			-- Add caption to new container
-			self:SyncRecipesText(false, container_name, SYS_GetParam(0, sec, "kind") == "i_letter" and "st_craft_unlocks" or "st_craft_used_for")
-
-			-- Move parts to the right of stats if frame is too big to fit screen
-			if self.frame:GetHeight() > 768 then
-				self:MoveRecipesRightVertical(is_not_empty(cooking) and 8 or 0, t, container_name)
-				self:Sync_Finale( true, nil, self.desc, self.frame, 10 )
-			end
+			local text = SYS_GetParam(0, sec, "kind") == "i_letter" and "st_craft_unlocks" or "st_craft_used_for"
+			add_container(self, is_not_empty(cooking) and 16 or 40, is_not_empty(cooking) and 8 or 0, t, "recipes", text, parts)
 		end
 
-		-- Container name, must be defined in _init monkeypatch
-		local container_name = "cooking"
-		
-		-- Remove container first for proper update
-		self:RemoveRecipesContainer(container_name)
-
-		-- If item table isnt empty
-		if is_not_empty(cooking) then 
+		if is_not_empty(cooking) then
 			local t = {}
-			for k, v in pairs(cooking) do
-				t[#t+1] = k
+			for k, _ in pairs(cooking) do
+				t[#t + 1] = k
 			end
 
-			-- No new container possible here, put fixed offset
-			self:AddRecipesContainer(40, t, container_name)
-
-			-- Check if recipes container is shown and put container under it, else if stats container is shown, else after description
-			self:Sync_Finale( true, self.recipes:IsShown() and self.recipes or (self.parts and self.parts:IsShown() and self.parts) or (self.stats_dialog:IsShown() and self.stats_dialog or self.desc), self.cooking, self.frame, 10 )
-			self:SyncRecipesText(false, container_name)
-
-			-- Move parts to the right of stats if frame is too big to fit screen
-			if self.frame:GetHeight() > 768 then
-				self:MoveRecipesRightVertical(0, t, container_name)
-				self:Sync_Finale( true, nil, self.desc, self.frame, 10 )
-			end
+			add_container(self, 40, 0, t, "cooking", nil, parts)
 		end
 
+		sync_cursor(self.dialog, self.frame, 0, 0)
 		self:Show(true)
 	end)
-	first_update = false
+
+	self.recipes_key = { id = obj and obj:id(), sec = sec, full_stats = full_stats }
 end
 
 function getCraftableItems(sec)
@@ -288,9 +273,9 @@ function getCraftableItems(sec)
 	ini_craft:section_for_each(function(section)
 		if section == "item_combination" then
 			local n = ini_craft:line_count(section) or 0
-			for i=0,n-1 do
-				result, ingredients, item = ini_craft:r_line_ex(section,i,"","")
-				local t = str_explode(ingredients,":")
+			for i = 0, n - 1 do
+				result, ingredients, item = ini_craft:r_line_ex(section, i, "", "")
+				local t = str_explode(ingredients, ":")
 				for k, v in pairs(t) do
 					if v == sec then
 						items_craftable[item] = true
@@ -300,9 +285,9 @@ function getCraftableItems(sec)
 			end
 		else
 			local n = ini_craft:line_count(section) or 0
-			for i=0,n-1 do
-				result, recipe_name, info	= ini_craft:r_line_ex(section,i,"","")
-				local t = str_explode(info,",")
+			for i = 0, n - 1 do
+				result, recipe_name, info = ini_craft:r_line_ex(section, i, "", "")
+				local t = str_explode(info, ",")
 				for k, v in pairs(t) do
 					if v == sec then
 						local craft_sec = string.sub(recipe_name, 3)
@@ -319,10 +304,10 @@ function getCraftableItems(sec)
 			items_craftable[recipe_sec] = nil
 		end
 
-		for recipe_sec, string in pairs(wai_overrides)do
+		for recipe_sec, recipe_str in pairs(wai_overrides) do
 			items_craftable[recipe_sec] = nil
-			if string ~= "none" then
-				local t = str_explode(string,",")
+			if recipe_str ~= "none" then
+				local t = str_explode(recipe_str, ",")
 				for k, v in pairs(t) do
 					if v == sec then
 						items_craftable[recipe_sec] = true
@@ -333,8 +318,8 @@ function getCraftableItems(sec)
 		end
 
 		for recipe_sec, recipes in pairs(wai_added) do
-			for index, string in pairs(recipes) do
-				local t = str_explode(string,",")
+			for index, recipe_str in pairs(recipes) do
+				local t = str_explode(recipe_str, ",")
 				for k, v in pairs(t) do
 					if v == sec then
 						items_craftable[recipe_sec] = true
@@ -344,7 +329,7 @@ function getCraftableItems(sec)
 			end
 		end
 	end
-	
+
 	if sec == "itm_artefactskit" or sec == "prt_i_scrap" or sec == "prt_i_wood" or sec == "prt_i_fasteners" then
 		items_craftable = {}
 	end
@@ -355,9 +340,9 @@ end
 function getCookableItems(sec)
 	local items_cookable = {}
 	local n = ini_cook:line_count("meal_list") or 0
-	for i=0,n-1 do
-		result, recipe_name, info	= ini_cook:r_line_ex("meal_list",i,"","")
-		local t = str_explode(info,",")
+	for i = 0, n - 1 do
+		result, recipe_name, info = ini_cook:r_line_ex("meal_list", i, "", "")
+		local t = str_explode(info, ",")
 		for k, v in pairs(t) do
 			if v == sec then
 				local meal_sec = string.sub(recipe_name, 3)
@@ -378,7 +363,7 @@ function monkey_build_desc_footer(obj, sec, str)
 
 	local items_craftable = getCraftableItems(sec)
 	local items_cookable = getCookableItems(sec)
-	
+
 	if is_not_empty(items_craftable) then
 		-- Patch for attachment overhaul
 		if surge_protector and sec == "af_surge" then
@@ -391,7 +376,7 @@ function monkey_build_desc_footer(obj, sec, str)
 		else
 			str = str .. gc("st_craft_used_for")
 		end
-		
+
 		local counter = 0
 		for craftable_sec, v in spairs(items_craftable) do
 			local name_str = SYS_GetParam(0, craftable_sec, "inv_name")
@@ -419,7 +404,7 @@ function monkey_build_desc_footer(obj, sec, str)
 	end
 
 	if is_not_empty(items_cookable) then
-		counter = 0
+		local counter = 0
 		str = str .. gc("st_cook_used_for")
 		for meal_sec, v in spairs(items_cookable) do
 			local name_str = SYS_GetParam(0, meal_sec, "inv_name")
@@ -444,28 +429,33 @@ function monkey_build_desc_footer(obj, sec, str)
 end
 
 function base_details_reset() end
-
 function monkey_details_reset(self, obj)
 	base_details_reset(self, obj)
 
 	local sec = obj:section()
 	if not sec then return end
 
-	local craftables = getCraftableItems(sec)
-	k2t_table(craftables)
+	local craftables_map = getCraftableItems(sec)
+	local craftables = {}
+	for k, _ in pairs(craftables_map) do
+		craftables[#craftables + 1] = k
+	end
 
-	if is_not_empty(craftables) then
+	if #craftables > 0 then
 		local header = SYS_GetParam(0, sec, "recipe") and "st_craft_unlocks" or "st_craft_used_for"
 
-		self:AddText(self.xml, "text_b_l", 0, game.translate_string(header)) 
+		self:AddText(self.xml, "text_b_l", 0, game.translate_string(header))
 		self.CC["crftbls"] = self:AddContainer(self.xml, "cont", 0, craftables)
 		self:AddLine(self.xml, 0)
 	end
 
-	local cookables = getCookableItems(sec)
-	k2t_table(cookables)
+	local cookables_map = getCookableItems(sec)
+	local cookables = {}
+	for k, _ in pairs(cookables_map) do
+		cookables[#cookables + 1] = k
+	end
 
-	if is_not_empty(cookables) then
+	if #cookables > 0 then
 		self:AddText(self.xml, "text_b_l", 0, game.translate_string("st_cook_used_for"))
 		self.CC["ckbls"] = self:AddContainer(self.xml, "cont", 0, cookables)
 		self:AddLine(self.xml, 0)
@@ -475,12 +465,16 @@ end
 function on_game_start()
 	ini_craft = ini_file("items\\settings\\craft.ltx")
 	ini_cook = ini_file("items\\settings\\cook.ltx")
-	
+
 	base_build_desc_footer = ui_item.build_desc_footer
 	ui_item.build_desc_footer = monkey_build_desc_footer
 
 	base_details_reset = ui_itm_details.UIItemSheet.Reset
 	ui_itm_details.UIItemSheet.Reset = monkey_details_reset
+
+	-- Wrapped here to run outside the parts list, which wraps at load, so recipes lay out against the current parts
+	og_info_item_update = utils_ui.UIInfoItem.Update
+	utils_ui.UIInfoItem.Update = info_item_update
 end
 
 if workshop_autoinject then
@@ -527,19 +521,19 @@ end
 
 -- MCM
 local defaults = {
-    ["use_icons"] = true,
+	["use_icons"] = true,
 }
 
 function get_config(key)
-    local opt = ui_mcm and ui_mcm.get("craft_in_tooltip/"..key) 
-    if opt ~= nil then return opt else return defaults[key] end
- end
+	local opt = ui_mcm and ui_mcm.get("craft_in_tooltip/" .. key)
+	if opt ~= nil then return opt else return defaults[key] end
+end
 
 function on_mcm_load()
-    op = { id= "craft_in_tooltip",sh=true ,gr={
-            {id = "title",type= "slide",link= "ui_options_slider_gameplay_diff",text="ui_mcm_craft_in_tooltip_title",size= {512,50},spacing= 20 },
-            {id = "use_icons", type = "check", val = 1, def = true},
-        }
-    }
-    return op
+	op = { id = "craft_in_tooltip", sh = true, gr = {
+			{id = "title", type = "slide", link = "ui_options_slider_gameplay_diff", text = "ui_mcm_craft_in_tooltip_title", size = {512, 50}, spacing = 20 },
+			{id = "use_icons", type = "check", val = 1, def = true},
+		}
+	}
+	return op
 end

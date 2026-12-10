@@ -218,6 +218,10 @@ function create_release_item(npc)
 
 	-- Spawn ammo based on NPC's weapon
 	try_spawn_ammo(npc)
+
+	-- oleh5230
+	-- Spawn UBGL ammo grenades
+	try_spawn_ubgl_ammo(npc)
 	
 	-- Spawn ammo crafting items (Arti)
 	try_spawn_powders(npc)
@@ -378,6 +382,27 @@ function decide_items_to_keep(npc, npc_id, npc_name) -- this will actually occur
 	npc:iterate_inventory(keep_item, npc)
 end
 
+-- Release an item of a "dont_keep_items" NPC.
+-- The weapon in the NPC's hands is being dropped by the engine during the death callback, and
+-- addons such as "Weapons Drop on Bodies" transfer it back into the corpse right after keep_item.
+-- Releasing it immediately leaves a physics object with a destroyed owner, which crashes the
+-- engine on its next collision (play_object / TContactShotMark access violation), e.g. when the
+-- player kills Dazhbog (red_greh_tech). Release the held weapon a moment later instead.
+local function release_dont_keep_item(npc, item, se_item)
+	local active_item = npc:active_item()
+	if active_item and active_item:id() == item:id() then
+		local item_id = item:id()
+		CreateTimeEvent("death_manager_dont_keep_items", tostring(item_id), 1, function()
+			if alife_object(item_id) then
+				alife_release_id(item_id)
+			end
+			return true
+		end)
+		return
+	end
+	alife_release(se_item)
+end
+
 function keep_item(npc, item) -- The function is called for each item, and decide if this item should stay or get released.
 	if not (item) then
 		return
@@ -400,14 +425,14 @@ function keep_item(npc, item) -- The function is called for each item, and decid
 	-- NPC has a define "dont_keep_items" in his spawn ini
 	local ini = npc:spawn_ini()
 	if ini and ini:section_exist("dont_keep_items") then
-		alife_release(se_item)
+		release_dont_keep_item(npc, item, se_item)
 		return
 	end
 	
 	local npc_id = npc:id()
 	local st = db.storage[npc_id]
 	if (st and st.ini and st.section_logic and st.ini:line_exist(st.section_logic,"dont_keep_items")) then
-		alife_release(se_item)
+		release_dont_keep_item(npc, item, se_item)
 		return
 	end 
 	
@@ -564,33 +589,6 @@ function try_spawn_ammo(npc)
 					end
 				end
 			end
-			
-			-- spawn grenade ammo if there is launcher attached
-			
-			if (ini_sys:r_float_ex(itm:section(),"grenade_launcher_status") > 0) then
-				ammo_class = parse_list(ini_sys,itm:section(),"grenade_class")
-				for i=1,#ammo_class do
-					sec = ammo_class[i]
-					if (sec) then
-						if (item_count[sec]) then
-							number = math.random(item_count[sec][1], item_count[sec][2])
-						else 
-							number = math.random(0,2)
-						end
-						if (number > 0 and ini_sys:section_exist(sec)) then 
-							-- DPH_LOOT_COND
-							if ui_mcm.get('dph_loot_cond/ammo/disable_bad') and sec:find('%_bad$') then
-								sec = sec:sub(1, -5)
-							end
-							chance = math.random(0,100)
-							if chance > 30 then
-								alife_create_item(sec, npc, {ammo = number * ui_mcm.get('dph_loot_cond/ammo/factor')})
-							end
-							-- DPH_LOOT_COND
-						end
-					end
-				end
-			end
 		end
 	end
 	npc:iterate_inventory(itr,npc)
@@ -708,8 +706,63 @@ function try_spawn_sin_artefacts(npc)
 	end
 end
 
-function set_weapon_drop_condition(npc,itm)
+-- oleh5230
+-- spawn UBGL ammo independently since UBGLs are rare in loadouts
+local gl_base_coeff = 1
+local gl_rank_coeffs_table = {novice = 0.1, trainee = 0.2, experienced = 0.4, professional = 0.5, veteran = 0.7, expert = 0.8, master = 0.9, legend = 1}
+local gl_comm_coeffs_table = {
+	zombied 	= 0.01,
+	bandit 		= 0.04,
+	renegade 	= 0.045,
+	stalker 	= 0.05,
+	csky 		= 0.055,
+	dolg 		= 0.06,
+	freedom 	= 0.065,
+	ecolog 		= 0.065,
+	killer 		= 0.075,
+	army 		= 0.07,
+	monolith 	= 0.1,
+	greh 		= 0.12,
+	isg 		= 0.16,
+}
+local gl_comm_ammo_table = {
+	zombied 	= "mix",
+	bandit 		= "ammo_vog-25",
+	renegade 	= "ammo_vog-25",
+	stalker		= "ammo_vog-25",
+	csky 		= "ammo_m209",
+	dolg 		= "ammo_vog-25",
+	freedom 	= "ammo_m209",
+	ecolog 		= "ammo_vog-25",
+	killer 		= "ammo_m209",
+	army 		= "ammo_vog-25",
+	monolith 	= "mix",
+	greh 		= "ammo_vog-25",
+	isg 		= "ammo_m209",
+}
+function try_spawn_ubgl_ammo(npc)
+	local rank = ranks.get_obj_rank_name(npc)
+	local comm = character_community(npc)
+	local rank_coeff = gl_rank_coeffs_table[rank] or 0.5
+	local comm_coeff = gl_comm_coeffs_table[comm] or 0.05
+	local chance = gl_base_coeff * rank_coeff * comm_coeff * 100
 
+	local section = gl_comm_ammo_table[comm] or "mix"
+	local roll = math.random(100)
+	if section == "mix" then
+		section = math.random(2) == 1 and "ammo_vog-25" or "ammo_m209"
+	end
+	if section and ini_sys:section_exist(section) then
+		if roll <= chance then
+			alife_create_item(section, npc)
+		end
+	else
+		printdbg("! death_manager | item couldn't be created because section doesn't exist [%s]", section)
+	end
+	--printf("death_manager.try_spawn_ubgl_ammo | %s, chance: %s%, roll: %s", section, chance, roll)
+end
+
+function set_weapon_drop_condition(npc,itm)
 	local rank = ranks.get_obj_rank_name(npc)
 	local condition = 10
 	if npc:character_community() ~= "zombied" then
@@ -763,23 +816,6 @@ function set_weapon_drop_condition(npc,itm)
 				end
 			end
 		end
-		-- spawn grenade ammo if there is launcher attached
-		if (ini_sys:r_float_ex(itm:section(),"grenade_launcher_status") > 0) then
-			ammo_class = parse_list(ini_sys,itm:section(),"grenade_class")
-			for i=1,#ammo_class do
-				sec = ammo_class[i]
-				if (sec and item_count[sec]) then 
-					number = math.random(item_count[sec][1], item_count[sec][2])
-					if (number > 0 and ini_sys:section_exist(sec)) then 
-						chance = math.random(0,100)
-						if chance > 10 then
-							alife_create_item(sec, npc, {ammo = number})
-						end
-					end
-				end
-			end
-		end
-		--
 		
 		local ammo = itm:get_ammo_in_magazine()
 		itm:set_ammo_elapsed(0)
@@ -847,7 +883,7 @@ function validate_drop(section)
 	-- oleh5230 
 	-- GAMMA stuff
 	if rare_armors[section] then
-		if math.random(100) > 15 then
+		if math.random(100) > 50 then
 			--printf("[death_manager] nosorog despawned")
 			return false
 		end
