@@ -1,6 +1,7 @@
 
 inspected_weapons = {}
 music = sound_object('grok\\grok_doom_inspect')
+block_repeat = false
 
 local ARM_GRACE = 500
 local INSPECT_TIMEOUT = 20000
@@ -30,6 +31,7 @@ local function start_inspect(wpn)
 	music:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0, 1.0)
 	play_anim_voice_over()
 	inspect_id = wpn:id()
+	block_repeat = true
 	inspect_time = time_global()
 	flag_weapon_id = nil
 	arm_id = nil
@@ -63,10 +65,31 @@ end
 local function watch_inspect(wpn)
 	if not (wpn and wpn:id() == inspect_id and wpn:get_state() == 4) then
 		inspect_id = nil
+		block_repeat = false
 	elseif time_global() - inspect_time > INSPECT_TIMEOUT then
 		wpn:switch_state(0)
 		inspect_id = nil
+		block_repeat = false
 	end
+end
+
+-- Other scripts call this to arm the inspect
+function play_anim(wpn)
+	wpn:switch_state(4)
+	arm_id = wpn:id()
+	arm_time = time_global()
+	arm_seen4 = false
+end
+
+-- Other scripts call this to end a running inspect
+function unset()
+	local wpn = db.actor:active_item()
+	if inspect_id and wpn and wpn:id() == inspect_id and wpn:get_state() == 4 then
+		wpn:switch_state(0)
+	end
+	inspect_id = nil
+	block_repeat = false
+	return true
 end
 
 function check_anim()
@@ -82,10 +105,7 @@ function check_anim()
 		end
 
 		if time_global() > delay and wpn:get_state() == 0 and game.hud_motion_allowed() then
-			wpn:switch_state(4)
-			arm_id = wpn:id()
-			arm_time = time_global()
-			arm_seen4 = false
+			play_anim(wpn)
 		end
 	end
 end
@@ -93,6 +113,7 @@ end
 function on_hud_animation_end(item, section, motion, state, slot)
 	if state == 4 and item:id() == inspect_id then
 		inspect_id = nil
+		block_repeat = false
 	end
 end
 
