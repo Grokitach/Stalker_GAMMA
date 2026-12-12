@@ -34,6 +34,9 @@ local cache_assault_func = {}
 
 local sfind = string.find
 
+-- Re-pick a squad for a task whose squad left before any status check saw it, instead of completing it
+local repick_unseen_squad = true
+
 local factions_list = { -- List of allowed factions
 	["stalker"] = true,
 	["dolg"] = true,
@@ -138,6 +141,7 @@ function evaluate_squads_smarts(task_id, var, squad, smart)
 				if (is_legit_mutant_squad(squad) and squad.player_id == fac) then
 					-- updating data
 					var.squad_id = squad.id
+					var.unseen = nil
 					save_var( db.actor, task_id, var )
 					sim_offline_combat.task_squads[squad.id] = true
 
@@ -238,6 +242,35 @@ task_functor.assault_task_target_functor = function (task_id,field,p,tsk)
 	end
 end
 
+
+---------------------------< Re-pick >---------------------------
+local cleanup_effects = {
+	drx_sl_unregister_task_giver = true,
+	drx_sl_reset_stored_task = true,
+	remove_special_task_squad = true,
+	remove_task_companion = true,
+}
+
+-- Targets a squad that is present now, or cancels the task since on_fail would cost goodwill
+local function repick_or_cancel(task_id, var)
+	cache_assault[task_id] = nil
+	if xr_conditions.validate_assault_task(db.actor, nil, var.pick_params) then
+		xr_effects.setup_assault_task(db.actor, nil, {task_id})
+		return
+	end
+
+	-- Cancel skips on_fail, so run its task giver and squad cleanup here with the section's own params
+	local on_fail = task_manager.task_ini:r_string_to_condlist(task_id, "on_fail")
+	for _,effect in ipairs(on_fail and on_fail[1] and on_fail[1][3] or {}) do
+		if (cleanup_effects[effect[1]]) then
+			xr_effects[effect[1]](db.actor, nil, effect[3])
+		end
+	end
+	task_manager.get_task_manager():set_task_cancelled(task_id)
+
+	-- The cancel callback counts tasks_cancelled, so give its reputation back
+	game_statistics.increment_reputation(-game_statistics.actor_statistics["tasks_cancelled"].rept)
+end
 
 ---------------------------< Status functor >---------------------------
 task_status_functor.assault_task_status_functor = function (tsk,task_id)
@@ -340,6 +373,12 @@ task_status_functor.assault_task_status_functor = function (tsk,task_id)
 	if (smart.faction_controlled) then
 		local comm = character_community(db.actor):sub(7)
 		smart.faction = factions_list[comm] and comm or smart.faction
+	end
+
+	-- A squad that was never seen since the setup is gone, not killed
+	if (repick_unseen_squad and var.unseen) then
+		repick_or_cancel(task_id, var)
+		return
 	end
 
 	-- Assuming no squads means that target smart got cleared
@@ -488,7 +527,8 @@ xr_conditions.validate_assault_task = function(actor, npc, p)
 			squad_id = target_squad,
 			smart_id = target_smart,
 			is_enemy = def.is_enemy,
-			scripted = def.scripted
+			scripted = def.scripted,
+			pick_params = p
 		}
 
 		--printf("- %s | Found %s targets so far", task_id, size_table(targets))
@@ -521,6 +561,10 @@ xr_effects.setup_assault_task = function(actor, npc, p)
 				is_enemy = cache_assault[task_id].is_enemy,
 				scripted = cache_assault[task_id].scripted,
 			}
+			if repick_unseen_squad then
+				tbl.pick_params = cache_assault[task_id].pick_params
+				tbl.unseen = true -- old saves lack this, so they keep completing
+			end
 			save_var(db.actor, task_id, tbl)
 			printdbg("- %s | Cached result = squad_id (%s) [%s] - smart_id(%s) - is_enemy: %s - scripted: %s", task_id, squad_id, squad.player_id, smart_id, tbl.is_enemy, tbl.scripted)
 
