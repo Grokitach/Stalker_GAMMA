@@ -1,6 +1,10 @@
 
 inspected_weapons = {}
 music = sound_object('grok\\grok_doom_inspect')
+block_repeat = false
+
+local ARM_GRACE = 500
+local INSPECT_TIMEOUT = 20000
 
 
 function check_weapon(obj)
@@ -17,47 +21,100 @@ function check_weapon(obj)
     end
 end
 
-function check_anim()
-	if block_repeat then
-		-- Putting the weapon away ends the inspection, so the restore leaves the next draw alone
-		local wpn = db.actor:active_item()
-		if not (wpn and wpn:id() == inspect_id and wpn:get_state() ~= 2) then
-			inspect_id = nil
+local function start_inspect(wpn)
+	local faction = get_actor_true_community()
+	if faction == "isg" or faction == "killer" then
+		lang = "_eng"
+	else
+		lang = ""
+	end
+	music:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0, 1.0)
+	play_anim_voice_over()
+	inspect_id = wpn:id()
+	block_repeat = true
+	inspect_time = time_global()
+	flag_weapon_id = nil
+	arm_id = nil
+end
+
+-- Waits for the requested bore state to apply
+local function watch_arm(wpn)
+	local state = wpn and wpn:id() == arm_id and wpn:get_state()
+	-- a cancelled or missing bore anim shows state 4 for a single frame
+	if state == 4 then
+		if arm_seen4 then
+			start_inspect(wpn)
+		else
+			arm_seen4 = true
 		end
 		return
 	end
-    current_wpn = db.actor:active_item()
-    if(current_wpn) then
-        current_wpn_id = current_wpn:id()
-        current_wpn_sec = current_wpn:section()
-        if current_wpn_id == flag_weapon_id then
-            if launch_timer == 1 then
-                tg = time_global()
-                delay = tg + 800
-                launch_timer = 0
-            end
+	arm_seen4 = false
+	if state == 0 then
+		if time_global() - arm_time >= ARM_GRACE then
+			-- no bore anim, or another script cancelled it
+			flag_weapon_id = nil
+			arm_id = nil
+		end
+	else
+		arm_id = nil
+	end
+end
 
-            if time_global() > delay then 
-				local faction = get_actor_true_community()
-				if faction == "isg" or faction == "killer" then
-					lang = "_eng"
-				else
-					lang = ""
-				end
-                local idle_section = utils_item.addon_attached(current_wpn ,"gl") and (current_wpn:weapon_in_grenade_mode() and "anm_bore_g" or "anm_bore_w_gl") or "anm_bore"
-			    local hud = ini_sys:r_string_ex(current_wpn_sec, "hud")
-	            local bored_anim = hud and ini_sys:r_string_ex(hud,idle_section)
-                if bored_anim then
-					music:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0, 1.0)
-				    local sound = ini_sys:r_string_ex(current_wpn_sec, "snd_bore") or "$no_sound"
-				    play_anim(current_wpn, idle_section, sound)
-                else
-					block_repeat = false
-				end
-                flag_weapon_id = nil
-            end
-        end
-    end
+-- Ends the inspect when the weapon leaves the bore state without the end callback, or after a timeout
+local function watch_inspect(wpn)
+	if not (wpn and wpn:id() == inspect_id and wpn:get_state() == 4) then
+		inspect_id = nil
+		block_repeat = false
+	elseif time_global() - inspect_time > INSPECT_TIMEOUT then
+		wpn:switch_state(0)
+		inspect_id = nil
+		block_repeat = false
+	end
+end
+
+-- Other scripts call this to arm the inspect
+function play_anim(wpn)
+	wpn:switch_state(4)
+	arm_id = wpn:id()
+	arm_time = time_global()
+	arm_seen4 = false
+end
+
+-- Other scripts call this to end a running inspect
+function unset()
+	local wpn = db.actor:active_item()
+	if inspect_id and wpn and wpn:id() == inspect_id and wpn:get_state() == 4 then
+		wpn:switch_state(0)
+	end
+	inspect_id = nil
+	block_repeat = false
+	return true
+end
+
+function check_anim()
+	local wpn = db.actor:active_item()
+	if inspect_id then
+		watch_inspect(wpn)
+	elseif arm_id then
+		watch_arm(wpn)
+	elseif wpn and wpn:id() == flag_weapon_id then
+		if launch_timer == 1 then
+			delay = time_global() + 800
+			launch_timer = 0
+		end
+
+		if time_global() > delay and wpn:get_state() == 0 and game.hud_motion_allowed() then
+			play_anim(wpn)
+		end
+	end
+end
+
+function on_hud_animation_end(item, section, motion, state, slot)
+	if state == 4 and item:id() == inspect_id then
+		inspect_id = nil
+		block_repeat = false
+	end
 end
 
 local function save_state(m_data)
@@ -83,39 +140,15 @@ local function load_state(m_data)
 end
 
 
-function play_anim(weapon, anim, sound)
-	if not block_repeat then
-		block_repeat = true
-		inspect_id = weapon:id()
-		inspect_state = weapon:get_state()
-		local length = weapon:play_hud_motion(anim, true, 0, 1, 0)
-		if sound then
-			snd = sound_object(sound)
-			snd:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0, 1.0)
-			play_anim_voice_over()
-		end				
-		CreateTimeEvent("grok_inspect", "restore", length/1000, unset)
-	end
-end
-
 function play_anim_voice_over()
 	local voice = sound_object("grok\\actor_" .. math.random(1,11) .. "" .. lang)
 	voice:play_no_feedback(db.actor, sound_object.s2d, 0, vector(), 1.0, 1.0)
 end
 
-function unset()
-	block_repeat = false
-	local current_weapon = db.actor:active_item()
-	-- Leave the weapon alone if the player started a reload, shot or swap meanwhile
-	if current_weapon and current_weapon:id() == inspect_id and current_weapon:get_state() == inspect_state then
-		current_weapon:switch_state(0)
-	end
-	return true
-end
-
 function on_game_start()
     RegisterScriptCallback("actor_on_update",check_anim)
     RegisterScriptCallback("actor_item_to_slot",check_weapon)
+	RegisterScriptCallback("actor_on_hud_animation_end",on_hud_animation_end)
 	RegisterScriptCallback("save_state",save_state)
 	RegisterScriptCallback("load_state",load_state)
 end
