@@ -3289,6 +3289,23 @@ artefact_on_before_death_functions = {
 }
 
 -- Functions for artefacts which provide perk bonuses on before actor hit
+function validate_exo_capacities()
+	db.actor:iterate_inventory(function(npc, item)
+		local id = item:id()
+		if item_exo_device and item_exo_device.is_exo(item) then
+			local exo_data = item_exo_device.get_data(id)
+			if exo_data and exo_data.supply then
+				local p_max = tonumber(exo_data.supply.max) or 500
+				local p_curr = tonumber(exo_data.power) or 0
+				if p_curr > p_max then
+					exo_data.power = p_max
+					item_exo_device.set_data(id, exo_data)
+				end
+			end
+		end
+	end, db.actor)
+end
+
 artefact_on_before_hit_functions = {
 
 	-- Black Angel, perk: Dodge This
@@ -4827,6 +4844,10 @@ function on_game_start()
 	trace("Registering")
 	tg_lag = time_global()
 	trace("tg_on_game_start %s", tg_lag)
+	if item_exo_device then
+		_G.SHARED_EXO_CACHE = item_exo_device.cache
+	end
+	RegisterScriptCallback("ActorMenu_on_item_drag_drop", validate_exo_capacities)
 	RegisterScriptCallback("actor_on_first_update", on_option_change)
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 	RegisterScriptCallback("load_state", load_state)
