@@ -62,7 +62,6 @@ function refresh_tasks()
 	prepared_tasks_data = get_prepared_task_data(npc_list)
 
 	-- check task duplicates and remove them
-	clear_task_that_already_eccepted(prepared_tasks_data)
 	prepared_tasks_data = clear_duplicate_task_id_reversed(prepared_tasks_data)
 
 	local sorted_keys = get_sorted_keys(prepared_tasks_data)
@@ -144,8 +143,10 @@ function set_tasks_details_capture_next(val)
 end
 
 function add_tasks_details(details)
+	if tasks_details_capture_next then
+		tasks_details[tasks_details_capture_next] = details
+	end
 	tasks_details_capture_next = false
-	table.insert(tasks_details, details)
 end
 
 function set_tasks_details_at(id, details)
@@ -282,48 +283,29 @@ end
 --- -------------------------------------------
 
 function clear_duplicate_task_id_reversed(data)
-	local unic_id = {}
+	local last_by_id = {}
 	local sorted_keys = get_sorted_keys(data)
 
 	--collect unic tasks (only last ones)
 	for key_index, effect_name in ipairs(sorted_keys) do
 		for index, task in ipairs(data[effect_name]) do
-			local item = {}
-			item.effect_name = effect_name
-			item.index = index
-			unic_id[task.task_id] = item
+			last_by_id[task.task_id] = task
 		end
 	end
 
-	--recreate table
+	--recreate table in the original order
 	local deduplicated_table = {}
-	for i, v in pairs(unic_id) do
-		if not deduplicated_table[v.effect_name] then
-			deduplicated_table[v.effect_name] = {}
-		end
-		table.insert(deduplicated_table[v.effect_name], data[v.effect_name][v.index])
-	end
-	return deduplicated_table
-end
-
-function clear_task_that_already_eccepted(data)
-	local task_to_remove = {}
-	local tm = task_manager.get_task_manager()
-	for name, table in pairs(data) do
-		for index, task in ipairs(table) do
-			if tm.task_info[task.task_id] then
-				imgui_liz_log.Log("[WARNING] Task %s already accepted!", task.task_id)
-				local item = {}
-				item.effect_name = name
-				item.index = index
-				table.insert(task_to_remove, item)
+	for key_index, effect_name in ipairs(sorted_keys) do
+		for index, task in ipairs(data[effect_name]) do
+			if last_by_id[task.task_id] == task then
+				if not deduplicated_table[effect_name] then
+					deduplicated_table[effect_name] = {}
+				end
+				table.insert(deduplicated_table[effect_name], task)
 			end
 		end
 	end
-	for index, item in ipairs(task_to_remove) do
-		imgui_liz_log.Log("Removing task %s at pos %s ...", item.effect_name, item.index)
-		table.remove(data[item.effect_name], item.index)
-	end
+	return deduplicated_table
 end
 
 function has_value(tab, val)
@@ -349,4 +331,3 @@ end
 function normalize_task_effect(task_effect)
 	return normalizer[task_effect] or task_effect
 end
-
