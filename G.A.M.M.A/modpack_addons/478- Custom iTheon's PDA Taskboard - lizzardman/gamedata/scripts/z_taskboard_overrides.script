@@ -2,7 +2,7 @@ local enable_override = false
 local id_counter = 1
 local id_counter_last = 0
 local stolen_goods = {} -- [id] = { func, params }
-local pending_captures = {}
+local pending_captures = {} -- [task_id] = { slot_id, ... }
 local pending_counter = 0
 local scripts_to_override = {
 	-- ----------- vanilla
@@ -29,7 +29,7 @@ local scripts_to_override = {
 	-- tasks_top_10 = true,
 	-- tasks_veh_destroy = true,
 	-- ---------- itheon
-	-- new_tasks_addon_tasks_utils = true,
+	new_tasks_addon_tasks_utils = true,
 	tasks_intercept_artifact = true,
 	tasks_nta_stash = true,
 	nta_utils = true,
@@ -40,7 +40,8 @@ function create_overrides()
 	local original_give_talk_message2 = db.actor.give_talk_message2
 	db.actor.give_talk_message2 = function(...)
 		if ActorMenu.get_pda_menu():IsShown() then
-			local _, task_title, task_details, task_icon = ...
+			local _, task_title, task_details, task_icon, _, task_id = ...
+			local slots = task_id and pending_captures[task_id]
 			if pda_taskboard.get_tasks_details_capture_next() then
 				local details = {}
 				details.task_title = task_title
@@ -48,15 +49,15 @@ function create_overrides()
 				details.task_icon = task_icon
 				pda_taskboard.add_tasks_details(details)
 				return
-			elseif #pending_captures > 0 then
-				local pending = table.remove(pending_captures, 1)
-				if (not task_title or task_title == "") and pending.task_id then
-					local title_id = task_manager.task_ini:r_string_ex(pending.task_id, "title")
+			elseif slots and #slots > 0 then
+				local slot_id = table.remove(slots, 1)
+				if not task_title or task_title == "" then
+					local title_id = task_manager.task_ini:r_string_ex(task_id, "title")
 					if title_id then
 						task_title = game.translate_string(title_id)
 					end
 				end
-				pda_taskboard.set_tasks_details_at(pending.slot_id, {
+				pda_taskboard.set_tasks_details_at(slot_id, {
 					task_title = task_title,
 					task_details = task_details,
 					task_icon = task_icon
@@ -134,7 +135,8 @@ end
 
 function RegisterPendingCapture(task_id)
 	pending_counter = pending_counter + 1
-	table.insert(pending_captures, { slot_id = pending_counter, task_id = task_id })
+	pending_captures[task_id] = pending_captures[task_id] or {}
+	table.insert(pending_captures[task_id], pending_counter)
 	return pending_counter
 end
 
@@ -163,9 +165,10 @@ end
 
 function ExecuteStolenFunctions()
 	for i, good in ipairs(stolen_goods) do
-		pda_taskboard.set_tasks_details_capture_next(true) --hate this
+		pda_taskboard.set_tasks_details_capture_next(i)
 		good.f(unpack(good.p))
 	end
+	pda_taskboard.set_tasks_details_capture_next(false)
 	return true
 end
 
