@@ -18,6 +18,20 @@ function get_config(key)
 	return defaults[key]
 end
 
+local function move_to_silo(npc, pos)
+	npc:set_npc_position(vector():set(pos.x, pos.y - 200, pos.z))
+end
+
+local function npc_on_net_spawn(npc, se_obj)
+	-- X-Ray can snap a loaded NPC to the AI map. Always measure depth from the saved return point.
+	for _, data in ipairs(silo_data) do
+		if data.id == se_obj.id and data.section == se_obj:section_name() and se_obj:alive() then
+			move_to_silo(npc, data)
+			return
+		end
+	end
+end
+
 local function try_silo_member(k, actor, pos, dist_sqr)
 	local se_obj = k.object or alife_object(k.id)
 	local npc = se_obj and level.object_by_id(se_obj.id)
@@ -46,11 +60,7 @@ local function try_silo_member(k, actor, pos, dist_sqr)
 		gvid = se_obj.m_game_vertex_id
 	})
 
-	if IsStalker(se_obj) then
-		local limbo_pos = vector():set(se_obj.position)
-		limbo_pos.y = limbo_pos.y - 200
-		npc:set_npc_position(limbo_pos)
-	end
+	move_to_silo(npc, se_obj.position)
 
 	se_obj:can_switch_online(false)
 	se_obj:can_switch_offline(true)
@@ -92,6 +102,7 @@ function perform_silo()
 end
 
 function restore_silo()
+	UnregisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
 	local count = 0
 	for _, data in ipairs(silo_data) do
 		local se_obj = alife_object(data.id)
@@ -136,6 +147,9 @@ end
 local function load_state(m_data)
 	silo_data = m_data.safespawn_silo or {}
 	pending_restore_ms = m_data.safespawn_remaining_ms
+	if #silo_data > 0 and pending_restore_ms and pending_restore_ms > 0 then
+		RegisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
+	end
 	m_data.safespawn_silo = nil
 	m_data.safespawn_remaining_ms = nil
 end
