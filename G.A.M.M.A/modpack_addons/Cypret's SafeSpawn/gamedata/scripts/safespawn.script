@@ -1,5 +1,6 @@
 local FLAG_NAME = "safespawn_active_on_transition"
 local silo_data = {}
+local pending_restore_ms
 
 function get_config(key)
 	local defaults = {
@@ -116,17 +117,27 @@ function restore_silo()
 end
 
 local function save_state(m_data)
-	if #silo_data > 0 then
-		m_data.safespawn_silo = silo_data
+	-- The storage manager reuses this table between saves.
+	if #silo_data == 0 then
+		m_data.safespawn_silo = nil
+		m_data.safespawn_remaining_ms = nil
+		return
 	end
+
+	-- Read the live deadline so randomized delays and timer adjustments are preserved.
+	local state = {}
+	ProcessEventQueueState(state, true)
+	local events = state.event_queue.SafeSpawn
+	local restore = events and events.ExecuteRestore
+	m_data.safespawn_silo = silo_data
+	m_data.safespawn_remaining_ms = restore and math.max(0, restore.timer - time_global()) or pending_restore_ms
 end
 
 local function load_state(m_data)
-	if m_data.safespawn_silo then
-		silo_data = m_data.safespawn_silo
-		m_data.safespawn_silo = nil
-		CreateTimeEvent("SafeSpawn", "ExecuteRestore", 1, restore_silo)
-	end
+	silo_data = m_data.safespawn_silo or {}
+	pending_restore_ms = m_data.safespawn_remaining_ms
+	m_data.safespawn_silo = nil
+	m_data.safespawn_remaining_ms = nil
 end
 
 function on_game_start()
@@ -145,8 +156,14 @@ function on_game_start()
 
 	RegisterScriptCallback("actor_on_first_update", function()
 		if has_alife_info(FLAG_NAME) then
+			-- A transition already restored the previous level's NPCs, even if an old save kept their records.
+			silo_data = {}
 			disable_info(FLAG_NAME)
 			CreateTimeEvent("SafeSpawn", "ExecuteSilo", 1, perform_silo)
+		elseif #silo_data > 0 then
+			-- Resume after loading. Older saves only stored the NPCs and used a one-second delay.
+			CreateTimeEvent("SafeSpawn", "ExecuteRestore", (pending_restore_ms or 1000) / 1000, restore_silo)
 		end
+		pending_restore_ms = nil
 	end)
 end
