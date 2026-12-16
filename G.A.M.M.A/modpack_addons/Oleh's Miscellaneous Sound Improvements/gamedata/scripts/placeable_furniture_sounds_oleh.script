@@ -1,4 +1,21 @@
+local enabled = true
+local base_vol = 1
+
+function load_mcm_options()
+	if ui_mcm and oleh_sounds_mcm and oleh_sounds_mcm.on_mcm_load then
+		enabled = ui_mcm.get("oleh_sounds/furniture/enabled_furniture_placement")
+		if enabled == nil then
+			enabled = true
+		end
+		base_vol = ui_mcm.get("oleh_sounds/furniture/volume_furniture_placement") or 1
+	end
+end
+
 function hf_on_furniture_place(obj_id)
+	if not enabled then
+		return
+	end
+
 	-- furniture spawns with a delay
 	-- callback only has an id param, might be better to just monkeypatch instead
 	CreateTimeEvent("placeable_furniture", "place_sound", 0.5, function(id)
@@ -22,6 +39,7 @@ function hf_on_furniture_place(obj_id)
 		end
 
 		snd_obj:play(db.actor,0,sound_object.s2d)
+		snd_obj.volume = base_vol
 		-- some furniture models seem to occlude positional sounds
 		-- snd_obj.volume = 2
 		-- snd_obj:play_at_pos(obj, obj:position())
@@ -30,6 +48,10 @@ function hf_on_furniture_place(obj_id)
 end
 
 function hf_on_before_furniture_release(id)
+	if not enabled then
+		return
+	end
+
 	local obj = get_object_by_id(id)
 	local itm_sec = obj and ini_sys:r_string_ex(obj:section(),"item_section")
 	local snd_type = itm_sec and ini_sys:r_string_ex(itm_sec,"snd_on_take")
@@ -50,11 +72,14 @@ function hf_on_before_furniture_release(id)
 	end
 
 	snd_obj:play(db.actor,0,sound_object.s2d)
+	snd_obj.volume = base_vol
 end
 
 function on_game_start()
 	if itms_manager_snd_on_take and itms_manager_snd_on_take.gamma_ver then
+		RegisterScriptCallback("on_option_change", load_mcm_options)
 		RegisterScriptCallback("hf_on_furniture_place", hf_on_furniture_place)
 		--RegisterScriptCallback("hf_on_before_furniture_release", hf_on_before_furniture_release)
+		load_mcm_options()
 	end
 end

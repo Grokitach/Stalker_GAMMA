@@ -1,26 +1,7 @@
 if not ui_inventory then return end
 printf("loading monkeypatch: ui_inventory_sounds_oleh")
 
--- play 'move all' items sound
-LMode_TakeAll = ui_inventory.UIInventory.LMode_TakeAll
-ui_inventory.UIInventory.LMode_TakeAll = function(self)
-	LMode_TakeAll(self)
-	if itms_manager.timeout_snd_on_take then
-		itms_manager.timeout_snd_on_take()
-		utils_obj.play_sound("interface\\inv_move_all_"..math.random(4))
-	end
-end
-
-LMode_PutAll = ui_inventory.UIInventory.LMode_PutAll
-ui_inventory.UIInventory.LMode_PutAll = function(self)
-	LMode_PutAll(self)
-	if itms_manager.timeout_snd_on_take then
-		itms_manager.timeout_snd_on_take()
-		utils_obj.play_sound("interface\\inv_move_all_"..math.random(4))
-	end
-end
-
-sounds = {
+sounds_open = {
     sound_object([[interface\inv_open1]]),
     sound_object([[interface\inv_open2]]),
     sound_object([[interface\inv_open3]]),
@@ -36,14 +17,52 @@ sounds_body = {
     sound_object([[interface\inv_loot_body6]]),
 }
 
-local last = 0
+sounds_close = {
+    sound_object([[interface\inv_close1]]),
+    sound_object([[interface\inv_close2]]),
+    sound_object([[interface\inv_close3]]),
+    sound_object([[interface\inv_close4]]),
+}
+
+sounds_moveall = {
+    sound_object([[interface\inv_move_all1]]),
+    sound_object([[interface\inv_move_all2]]),
+    sound_object([[interface\inv_move_all3]]),
+    sound_object([[interface\inv_move_all4]]),
+}
+
+local last_open = 0
+local last_close = 0
 local last_body = 0
+local last_moveall = 0
 local time_snd_prev = 0
+local enabled_open_close = true
+local volume_open_close = 1
+
+local function load_mcm_options()
+    if ui_mcm and oleh_sounds_mcm and oleh_sounds_mcm.on_mcm_load then
+        enabled_open_close = ui_mcm.get("oleh_sounds/inventory/enabled_inventory_open_close")
+        volume_open_close = ui_mcm.get("oleh_sounds/inventory/volume_inventory_open_close") or 1
+    elseif ui_mcm and oleh_misc_sounds_mcm and oleh_misc_sounds_mcm.on_mcm_load then
+        enabled_open_close = ui_mcm.get("oleh_misc_sounds/enabled_inventory_open_close")
+        volume_open_close = ui_mcm.get("oleh_misc_sounds/volume_inventory_open_close") or 1
+    end
+    if enabled_open_close == nil then enabled_open_close = true end
+end
+
+function on_game_start()
+    RegisterScriptCallback("on_option_change", load_mcm_options)
+    load_mcm_options()
+end
+
 LMode_Init = ui_inventory.UIInventory.LMode_Init
 ui_inventory.UIInventory.LMode_Init = function(self, obj)
+    LMode_Init(self, obj)
+
     local tg = time_global()
-    if obj and tg > time_snd_prev + 200 then
-        if IsStalker(obj) then
+    if enabled_open_close and tg > time_snd_prev + 200 then
+
+        if obj and IsStalker(obj) then
             local roll = math.random(#sounds_body)
             if roll == last_body then
                 roll = last_body % #sounds_body + 1
@@ -51,20 +70,142 @@ ui_inventory.UIInventory.LMode_Init = function(self, obj)
             last_body = roll
 
             local snd_open = sounds_body[roll]
+            snd_open.volume = volume_open_close
             self:PlaySND(snd_open)
+            time_snd_prev = tg
 
         else
-            local roll = math.random(#sounds)
-            if roll == last then
-                roll = last % #sounds + 1
+            local roll = math.random(#sounds_open)
+            if roll == last_open then
+                roll = last_open % #sounds_open + 1
             end
-            last = roll
+            last_open = roll
 
-            local snd_open = sounds[roll]
-            self:PlaySND(snd_open)
+            local snd_open = sounds_open[roll]
+            snd_open:play(db.actor,0,sound_object.s2d)
+            snd_open.volume = volume_open_close
+            time_snd_prev = tg
         end
+    end
+end
+
+IMode_Init = ui_inventory.UIInventory.IMode_Init
+ui_inventory.UIInventory.IMode_Init = function(self, ...)
+    IMode_Init(self, ...)
+
+    local tg = time_global()
+    if enabled_open_close and tg > time_snd_prev + 200 then
+        if ui_mcm and not ui_mcm.get("fddar/backpack/enable") then
+            local roll = math.random(#sounds_open)
+            if roll == last_open then
+                roll = last_open % #sounds_open + 1
+            end
+            last_open = roll
+
+            local snd_open = sounds_open[roll]
+            snd_open:play(db.actor,0,sound_object.s2d)
+            snd_open.volume = volume_open_close
+            time_snd_prev = tg
+        end
+    end
+end
+
+TMode_Init = ui_inventory.UIInventory.TMode_Init
+ui_inventory.UIInventory.TMode_Init = function(self, ...)
+    TMode_Init(self, ...)
+
+    local tg = time_global()
+    if enabled_open_close and tg > time_snd_prev + 200 then
+        local roll = math.random(#sounds_open)
+        if roll == last_open then
+            roll = last_open % #sounds_open + 1
+        end
+        last_open = roll
+
+        local snd_open = sounds_open[roll]
+        snd_open:play(db.actor,0,sound_object.s2d)
+        snd_open.volume = volume_open_close
         time_snd_prev = tg
     end
+end
 
-    LMode_Init(self, obj)
+RMode_Init = ui_inventory.UIInventory.RMode_Init
+ui_inventory.UIInventory.RMode_Init = function(self, ...)
+    RMode_Init(self, ...)
+
+    local tg = time_global()
+    if enabled_open_close and tg > time_snd_prev + 200 then
+        local roll = math.random(#sounds_open)
+        if roll == last_open then
+            roll = last_open % #sounds_open + 1
+        end
+        last_open = roll
+
+        local snd_open = sounds_open[roll]
+        snd_open:play(db.actor,0,sound_object.s2d)
+        snd_open.volume = volume_open_close
+        time_snd_prev = tg
+    end
+end
+
+Close = ui_inventory.UIInventory.Close
+ui_inventory.UIInventory.Close = function(self, ...)
+    Close(self, ...)
+
+    local tg = time_global()
+    if enabled_open_close
+    and tg > time_snd_prev + 200
+    and ui_mcm and not ui_mcm.get("fddar/backpack/enable") then
+        local roll = math.random(#sounds_close)
+        if roll == last_close then
+            roll = last_close % #sounds_close + 1
+        end
+        last_close = roll
+
+        local snd_close = sounds_close[roll]
+        snd_close:play(db.actor,0,sound_object.s2d)
+        snd_close.volume = volume_open_close
+        time_snd_prev = tg
+    end
+end
+
+-- play 'move all' items sound
+LMode_TakeAll = ui_inventory.UIInventory.LMode_TakeAll
+ui_inventory.UIInventory.LMode_TakeAll = function(self, ...)
+    local tg = time_global()
+	if tg > time_snd_prev + 200
+    and itms_manager.timeout_snd_on_take then
+		itms_manager.timeout_snd_on_take()
+
+        local roll = math.random(#sounds_moveall)
+        if roll == last_moveall then
+            roll = last_moveall % #sounds_moveall + 1
+        end
+        last_moveall = roll
+
+        sounds_moveall[roll]:play(db.actor,0,sound_object.s2d)
+        time_snd_prev = tg
+	end
+
+    LMode_TakeAll(self, ...)
+end
+
+LMode_PutAll = ui_inventory.UIInventory.LMode_PutAll
+ui_inventory.UIInventory.LMode_PutAll = function(self, ...)
+    local tg = time_global()
+	if tg > time_snd_prev + 200
+    and itms_manager.timeout_snd_on_take then
+		itms_manager.timeout_snd_on_take()
+
+        local roll = math.random(#sounds_moveall)
+        if roll == last_moveall then
+            roll = last_moveall % #sounds_moveall + 1
+        end
+        last_moveall = roll
+
+        sounds_moveall[roll]:play(db.actor,0,sound_object.s2d)
+        time_snd_prev = tg
+	end
+
+    LMode_PutAll(self, ...)
 end
