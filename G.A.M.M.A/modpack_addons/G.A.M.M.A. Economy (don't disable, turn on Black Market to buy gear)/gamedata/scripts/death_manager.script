@@ -220,8 +220,8 @@ function create_release_item(npc)
 	try_spawn_ammo(npc)
 
 	-- oleh5230
-	-- Spawn UBGL ammo grenades
-	try_spawn_ubgl_ammo(npc)
+	-- Spawn grenades
+	try_spawn_grenades(npc)
 	
 	-- Spawn ammo crafting items (Arti)
 	try_spawn_powders(npc)
@@ -403,6 +403,12 @@ local function release_dont_keep_item(npc, item, se_item)
 	alife_release(se_item)
 end
 
+local handgrenades = {
+    ["grenade_f1"] = true,
+	["grenade_rgd5"] = true,
+	["grenade_gd-05"] = true,
+}
+
 function keep_item(npc, item) -- The function is called for each item, and decide if this item should stay or get released.
 	if not (item) then
 		return
@@ -515,6 +521,13 @@ function keep_item(npc, item) -- The function is called for each item, and decid
 	end
 
 	if section == "detector_advanced" or section == "detector_elite" or section == "detector_scientific" then
+		alife_release(se_item)
+		return
+	end
+
+	-- Release handgrenades (spawned separately later)
+	if handgrenades[section] then
+		--print("Release handgrenade: %s", section)
 		alife_release(se_item)
 		return
 	end
@@ -707,8 +720,8 @@ function try_spawn_sin_artefacts(npc)
 end
 
 -- oleh5230
--- spawn UBGL ammo independently since UBGLs are rare in loadouts
-local gl_base_coeff = 1
+-- spawn independently since handgrenades/UBGLs are too common/rare in loadouts
+local gl_base_coeff = 3
 local gl_rank_coeffs_table = {novice = 0.1, trainee = 0.2, experienced = 0.4, professional = 0.5, veteran = 0.7, expert = 0.8, master = 0.9, legend = 1}
 local gl_comm_coeffs_table = {
 	zombied 	= 0.01,
@@ -721,9 +734,9 @@ local gl_comm_coeffs_table = {
 	ecolog 		= 0.065,
 	killer 		= 0.075,
 	army 		= 0.07,
-	monolith 	= 0.1,
-	greh 		= 0.12,
-	isg 		= 0.16,
+	monolith 	= 0.8,
+	greh 		= 0.85,
+	isg 		= 0.12,
 }
 local gl_comm_ammo_table = {
 	zombied 	= "mix",
@@ -740,27 +753,45 @@ local gl_comm_ammo_table = {
 	greh 		= "ammo_vog-25",
 	isg 		= "ammo_m209",
 }
-function try_spawn_ubgl_ammo(npc)
+function roll_grenade_type()
+	local roll = math.random(100)
+	if roll < 5 then
+		return "grenade_gd-05"
+	elseif roll <= 45 then
+		return "grenade_f1"
+	else
+		return "grenade_rgd5"
+	end
+end
+
+function try_spawn_grenades(npc)
 	local rank = ranks.get_obj_rank_name(npc)
 	local comm = character_community(npc)
 	local rank_coeff = gl_rank_coeffs_table[rank] or 0.5
 	local comm_coeff = gl_comm_coeffs_table[comm] or 0.05
 	local chance = gl_base_coeff * rank_coeff * comm_coeff * 100
+	local section = ""
 
-	local section = gl_comm_ammo_table[comm] or "mix"
 	local roll = math.random(100)
-	if section == "mix" then
-		section = math.random(2) == 1 and "ammo_vog-25" or "ammo_m209"
-	end
-	if section and ini_sys:section_exist(section) then
-		if roll <= chance then
-			alife_create_item(section, npc)
+	if roll <= chance then
+		if math.random(3) == 1 then
+			section = gl_comm_ammo_table[comm] or "mix"
+			if section == "mix" then
+				section = math.random(2) == 1 and "ammo_vog-25" or "ammo_m209"
+			end
+		else
+			section = roll_grenade_type()
 		end
-	else
-		printdbg("! death_manager | item couldn't be created because section doesn't exist [%s]", section)
+
+		if section and ini_sys:section_exist(section) then
+			alife_create_item(section, npc)
+		else
+			printdbg("! death_manager | item couldn't be created because section doesn't exist [%s]", section)
+		end
 	end
-	--printf("death_manager.try_spawn_ubgl_ammo | %s, chance: %s%, roll: %s", section, chance, roll)
+	--printf("death_manager.try_spawn_grenades | %s chance: %s, roll: %s", section, chance, roll)
 end
+-- oleh5230 end
 
 function set_weapon_drop_condition(npc,itm)
 	local rank = ranks.get_obj_rank_name(npc)
