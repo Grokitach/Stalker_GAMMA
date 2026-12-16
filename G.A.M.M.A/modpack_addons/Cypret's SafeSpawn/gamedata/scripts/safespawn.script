@@ -144,11 +144,24 @@ local function save_state(m_data)
 	m_data.safespawn_remaining_ms = restore and math.max(0, restore.timer - time_global()) or pending_restore_ms
 end
 
+local function resume_restore()
+	-- With no key prompt, the loading screen can be dismissed two precache frames early.
+	if device().precache_frame > 0 then return end
+	UnregisterScriptCallback("actor_on_update", resume_restore)
+	if #silo_data > 0 then
+		CreateTimeEvent("SafeSpawn", "ExecuteRestore", pending_restore_ms / 1000, restore_silo)
+	end
+	pending_restore_ms = nil
+end
+
 local function load_state(m_data)
 	silo_data = m_data.safespawn_silo or {}
 	pending_restore_ms = m_data.safespawn_remaining_ms
-	if #silo_data > 0 and pending_restore_ms and pending_restore_ms > 0 then
+	if #silo_data > 0 and (pending_restore_ms or 0) > 0 then
 		RegisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
+		RegisterScriptCallback("on_loading_screen_dismissed", function()
+			RegisterScriptCallback("actor_on_update", resume_restore)
+		end)
 	end
 	m_data.safespawn_silo = nil
 	m_data.safespawn_remaining_ms = nil
@@ -174,10 +187,9 @@ function on_game_start()
 			silo_data = {}
 			disable_info(FLAG_NAME)
 			CreateTimeEvent("SafeSpawn", "ExecuteSilo", 1, perform_silo)
-		elseif #silo_data > 0 then
-			-- Resume after loading. Older saves only stored the NPCs and used a one-second delay.
+		elseif #silo_data > 0 and (pending_restore_ms or 0) == 0 then
+			-- Restore expired timers immediately and keep the one-second fallback for older saves.
 			CreateTimeEvent("SafeSpawn", "ExecuteRestore", (pending_restore_ms or 1000) / 1000, restore_silo)
 		end
-		pending_restore_ms = nil
 	end)
 end
