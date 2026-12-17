@@ -3,6 +3,9 @@ local add_member_chance = 0.70						-- chance to add member (0.35 = 35%)
 local max_squad_count = 2									-- dont spawn if squad already at this size
 
 local saved_time
+local saved_ctime
+local check_interval = 5000 -- real ms between cooldown checks (cooldown is 1 in-game day)
+local next_check = 0
 local ctime_to_t = utils_data.CTime_to_table
 local t_to_ctime = utils_data.CTime_from_table
 
@@ -66,8 +69,13 @@ end
 function actor_on_update()
 	if not saved_time then return end
 
+	local tg = time_global()
+	if tg < next_check and next_check - tg <= check_interval then return end
+	next_check = tg + check_interval
+
 	local cur_time = game.get_game_time()
-	if cur_time:diffSec(t_to_ctime(saved_time)) < try_to_add_member_cooldown then return end
+	saved_ctime = saved_ctime or t_to_ctime(saved_time)
+	if cur_time:diffSec(saved_ctime) < try_to_add_member_cooldown then return end
 
 	for id, _ in pairs(SIMBOARD.squads) do
 		local squad = alife_object(id)
@@ -76,6 +84,7 @@ function actor_on_update()
 		end
 	end
 
+	saved_ctime = cur_time
 	saved_time = ctime_to_t(cur_time)
 
 end
@@ -85,7 +94,14 @@ function save_state(m_data)
 end
 
 function load_state(m_data)
-	saved_time = m_data.saved_time or (ctime_to_t(game.get_game_time()))
+	if m_data.saved_time then
+		saved_time = m_data.saved_time
+		saved_ctime = t_to_ctime(saved_time)
+	else
+		saved_ctime = game.get_game_time()
+		saved_time = ctime_to_t(saved_ctime)
+	end
+	next_check = 0
 end
 
 function on_game_start()
