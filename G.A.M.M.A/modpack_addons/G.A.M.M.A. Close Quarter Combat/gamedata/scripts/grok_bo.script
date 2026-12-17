@@ -7,6 +7,48 @@ ini_capture	 = ini_file("creatures\\grok_bo_models_capture.ltx")
 ini_bones		 = ini_file("creatures\\grok_bo_bone_profiles.ltx")
 ini_damage		= ini_file("creatures\\damages.ltx")
 
+local armor_profile_cache = {}
+local bone_armor_cache = {}
+
+local function get_npc_armor_profile(npc_viz)
+	local cached = armor_profile_cache[npc_viz]
+	if cached then
+		return cached
+	end
+
+	local resolved_viz = npc_viz
+	if not ini_capture:section_exist(resolved_viz) then
+		printf("NPC model doesn't have a bone profile, loading berill no helm config")
+		resolved_viz = "actors\\stalker_bandit\\stalker_bandit_berill_nohelm_1"
+	end
+
+	local npc_armor_path = ini_capture:r_string(resolved_viz, "model_path")
+	local ini_npc_armor = ini_file(npc_armor_path)
+	local npc_armor_section = ini_npc_armor:r_string('bone_protection', 'bones_protection_sect')
+	local profile = {
+		head_profile = ini_bones:r_string(npc_armor_section, "head_profile"),
+		bone_profile = ini_bones:r_string(npc_armor_section, "bone_profile"),
+		hit_fraction = tonumber(ini_bones:r_string(npc_armor_section, "hit_fraction_npc")),
+		ap_scale     = tonumber(ini_bones:r_string(npc_armor_section, "ap_scale")),
+	}
+	armor_profile_cache[npc_viz] = profile
+	return profile
+end
+
+local function get_bone_armor_value(profile_name, bone_name)
+	local key = profile_name .. ":" .. bone_name
+	local cached = bone_armor_cache[key]
+	if cached ~= nil then
+		return cached
+	end
+
+	local tmp1 = ini_damage:r_string(profile_name, bone_name)
+	local p = str_explode(tmp1, ",")
+	local val = tonumber(p[2])
+	bone_armor_cache[key] = val
+	return val
+end
+
 leg_meta_sniper_null = 1
 sniper_bad_bone_shit_reduce = 1
 
@@ -736,26 +778,17 @@ function npc_on_before_hit(npc,shit,bone_id)
 		local npc_viz = npc:get_visual_name()
 		printf("NPC visual model: %s",npc_viz)
 
-		if not ini_capture:section_exist(npc_viz) then
-			printf("NPC model doesn't have a bone profile, loading berill no helm config")
-			npc_viz = "actors\\stalker_bandit\\stalker_bandit_berill_nohelm_1"
-			--printf(npc_viz)
-		end
-
-		local npc_armor_path = ini_capture:r_string(npc_viz,"model_path")	
-		ini_npc_armor = ini_file(npc_armor_path)
-		local npc_armor_section = ini_npc_armor:r_string('bone_protection','bones_protection_sect')
+		local profile = get_npc_armor_profile(npc_viz)
+		local npc_bone_profile_name
 		if (tonumber(bone_id) >= 14 and tonumber(bone_id) <= 19) then -- headshot
-			npc_bone_profile_name = ini_bones:r_string(npc_armor_section,"head_profile")
+			npc_bone_profile_name = profile.head_profile
 		else -- bodyshot
-			npc_bone_profile_name = ini_bones:r_string(npc_armor_section,"bone_profile")
+			npc_bone_profile_name = profile.bone_profile
 		end
-		local tmp1 =	ini_damage:r_string(npc_bone_profile_name,custom_bone_name)
-		local p = str_explode(tmp1,",")
 
 -- 		/////// save bone armor value /////// 
 
-		custom_bone_value[custom_bone_id] = tonumber(p[2])
+		custom_bone_value[custom_bone_id] = get_bone_armor_value(npc_bone_profile_name, custom_bone_name)
 
 		if npc:section() == "monolith_eidolon" then
 			custom_bone_value[custom_bone_id] = 4
@@ -775,13 +808,11 @@ function npc_on_before_hit(npc,shit,bone_id)
 	
 -- 		/////// save hit_fraction value /////// 
 
-		local npc_hit_fraction = ini_bones:r_string(npc_armor_section,"hit_fraction_npc")
-		custom_bone_hf[custom_bone_id] = tonumber(npc_hit_fraction)
+		custom_bone_hf[custom_bone_id] = profile.hit_fraction
 
 -- 		/////// save ap_scale value /////// 
 
-		local npc_ap_scale = ini_bones:r_string(npc_armor_section,"ap_scale")
-		custom_bone_ap[custom_bone_id] = tonumber(npc_ap_scale)
+		custom_bone_ap[custom_bone_id] = profile.ap_scale
 	end
 
 		local sin_res = 1
