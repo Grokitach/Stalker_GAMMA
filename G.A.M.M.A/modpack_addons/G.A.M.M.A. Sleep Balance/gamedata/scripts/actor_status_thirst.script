@@ -4,7 +4,7 @@
 -- 2018/11/7 - modified values for Anomaly
 -- Water deprivation
 
-local last_drink, last_drink_chk, pwr_chk, hp_chk
+local last_drink, last_drink_chk, pwr_chk, hp_chk, next_update
 local feature_state
 
 local up_drink				= 30 -- step
@@ -132,6 +132,9 @@ function load_state(m_data)
 		last_drink_chk = drink.chk_drink and utils_data.CTime_from_table(drink.chk_drink) or nil
 		printdbg("# LOADING: Water deprivation | last_drink: %s", tostring(last_drink))
 	end
+	next_update = nil
+	pwr_chk = nil
+	hp_chk = nil
 end
 
 function actor_on_sleep(hours)
@@ -166,6 +169,12 @@ end
 
 function actor_on_update(b,d)
 	--printf("last_drink_chk=%s last_drink=%s",last_drink_chk and game.get_game_time():diffSec(last_drink_chk) or "nil",last_drink)
+	local tg = time_global()
+	local step = (last_drink and last_drink > start_blur_2) and 100 or 1000
+	if next_update and tg < next_update and next_update - tg <= step then
+		return
+	end
+	next_update = tg + step
 
 	-- God mode console command enabled.
 	if (get_console_cmd(1,"g_god")) then
@@ -175,7 +184,6 @@ function actor_on_update(b,d)
 	local curr_time = game.get_game_time()
 
 	if last_drink > start_blur_2 then
-		local tg = time_global()
 		if (pwr_chk == nil or tg > pwr_chk) then
 			if (db.actor.power > 0) then
 				local stam_modifier = (last_drink - start_blur_1) * rng_factor
@@ -187,7 +195,6 @@ function actor_on_update(b,d)
 	end
 
 	if last_drink > start_blur_3 then
-		local tg = time_global()
 		if (hp_chk == nil or tg > hp_chk) then
 			local hp_modifier = (last_drink - start_blur_1) * rng_factor
 			local hp_change = pwr_rate * hp_modifier / 100
