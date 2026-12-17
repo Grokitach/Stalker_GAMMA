@@ -1,5 +1,6 @@
 local FLAG_NAME = "safespawn_active_on_transition"
 local silo_data = {}
+local pending_restore_ms
 
 function get_config(key)
 	local defaults = {
@@ -15,6 +16,20 @@ function get_config(key)
 		if val ~= nil then return val end
 	end
 	return defaults[key]
+end
+
+local function move_to_silo(npc, pos)
+	npc:set_npc_position(vector():set(pos.x, pos.y - 200, pos.z))
+end
+
+local function npc_on_net_spawn(npc, se_obj)
+	-- X-Ray can snap a loaded NPC to the AI map. Always measure depth from the saved return point.
+	for _, data in ipairs(silo_data) do
+		if data.id == se_obj.id and data.section == se_obj:section_name() and se_obj:alive() then
+			move_to_silo(npc, data)
+			return
+		end
+	end
 end
 
 local function try_silo_member(k, actor, pos, dist_sqr)
@@ -45,11 +60,7 @@ local function try_silo_member(k, actor, pos, dist_sqr)
 		gvid = se_obj.m_game_vertex_id
 	})
 
-	if IsStalker(se_obj) then
-		local limbo_pos = vector():set(se_obj.position)
-		limbo_pos.y = limbo_pos.y - 200
-		npc:set_npc_position(limbo_pos)
-	end
+	move_to_silo(npc, se_obj.position)
 
 	se_obj:can_switch_online(false)
 	se_obj:can_switch_offline(true)
@@ -91,6 +102,7 @@ function perform_silo()
 end
 
 function restore_silo()
+	UnregisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
 	local count = 0
 	for _, data in ipairs(silo_data) do
 		local se_obj = alife_object(data.id)
@@ -116,17 +128,43 @@ function restore_silo()
 end
 
 local function save_state(m_data)
-	if #silo_data > 0 then
-		m_data.safespawn_silo = silo_data
+	-- The storage manager reuses this table between saves.
+	if #silo_data == 0 then
+		m_data.safespawn_silo = nil
+		m_data.safespawn_remaining_ms = nil
+		return
 	end
+
+	-- Read the live deadline so randomized delays and timer adjustments are preserved.
+	local state = {}
+	ProcessEventQueueState(state, true)
+	local events = state.event_queue.SafeSpawn
+	local restore = events and events.ExecuteRestore
+	m_data.safespawn_silo = silo_data
+	m_data.safespawn_remaining_ms = restore and math.max(0, restore.timer - time_global()) or pending_restore_ms
+end
+
+local function resume_restore()
+	-- With no key prompt, the loading screen can be dismissed two precache frames early.
+	if device().precache_frame > 0 then return end
+	UnregisterScriptCallback("actor_on_update", resume_restore)
+	if #silo_data > 0 then
+		CreateTimeEvent("SafeSpawn", "ExecuteRestore", pending_restore_ms / 1000, restore_silo)
+	end
+	pending_restore_ms = nil
 end
 
 local function load_state(m_data)
-	if m_data.safespawn_silo then
-		silo_data = m_data.safespawn_silo
-		m_data.safespawn_silo = nil
-		CreateTimeEvent("SafeSpawn", "ExecuteRestore", 1, restore_silo)
+	silo_data = m_data.safespawn_silo or {}
+	pending_restore_ms = m_data.safespawn_remaining_ms
+	if #silo_data > 0 and (pending_restore_ms or 0) > 0 then
+		RegisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
+		RegisterScriptCallback("on_loading_screen_dismissed", function()
+			RegisterScriptCallback("actor_on_update", resume_restore)
+		end)
 	end
+	m_data.safespawn_silo = nil
+	m_data.safespawn_remaining_ms = nil
 end
 
 function on_game_start()
@@ -145,8 +183,13 @@ function on_game_start()
 
 	RegisterScriptCallback("actor_on_first_update", function()
 		if has_alife_info(FLAG_NAME) then
+			-- A transition already restored the previous level's NPCs, even if an old save kept their records.
+			silo_data = {}
 			disable_info(FLAG_NAME)
 			CreateTimeEvent("SafeSpawn", "ExecuteSilo", 1, perform_silo)
+		elseif #silo_data > 0 and (pending_restore_ms or 0) == 0 then
+			-- Restore expired timers immediately and keep the one-second fallback for older saves.
+			CreateTimeEvent("SafeSpawn", "ExecuteRestore", (pending_restore_ms or 1000) / 1000, restore_silo)
 		end
 	end)
 end
