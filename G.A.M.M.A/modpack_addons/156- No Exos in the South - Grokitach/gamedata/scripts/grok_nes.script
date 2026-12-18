@@ -221,65 +221,75 @@ local north_factions = {
     ["isg"] = 1,
 }
 
-trigger = 0
-delay = 1130
-function npc_on_update(npc)
-    tg = time_global()
+local exo_bone_profiles = {
+    ["body_damage_035"] = true,
+    ["body_damage_040"] = true,
+    ["body_damage_043"] = true,
+    ["body_damage_045"] = true,
+    ["body_damage_047"] = true,
+    ["body_damage_050"] = true,
+}
 
-    if trigger == 0 then
-        grok_delay = tg + delay
-        trigger = 1
+local exo_visual_cache = {}
+
+local function is_exo_visual(npc_viz)
+    local cached = exo_visual_cache[npc_viz]
+    if cached ~= nil then
+        return cached
     end
 
-    if (trigger == 1 and tg > grok_delay) then
-        trigger = 0
-        local sim = alife()
-        local gg = game_graph()
-        local actor_level = sim:level_name(gg:vertex(sim:actor().m_game_vertex_id):level_id())
-        local whitelist = whitelisted_maps[actor_level]
+    local is_exo = false
+    if ini_capture:section_exist(npc_viz) then
+        local npc_armor_path = ini_capture:r_string(npc_viz, "model_path")
+        local ini_npc_armor = ini_file(npc_armor_path)
+        local npc_armor_section = ini_npc_armor:r_string("bone_protection", "bones_protection_sect")
+        local npc_bone_profile_name = ini_bones:r_string(npc_armor_section, "bone_profile")
+        is_exo = exo_bone_profiles[npc_bone_profile_name] == true
+    end
 
-        if whitelist == 1 then
-            if npc then
-                if IsStalker(npc) then
-                    if important_npcs[npc:section()] then return end
-                    if get_object_story_id(npc:id()) then return end
-                    if npc:has_info("npcx_is_companion") then return end
+    exo_visual_cache[npc_viz] = is_exo
+    return is_exo
+end
 
-                    local squad = get_object_squad(npc)
-                    if squad then
-                        if (get_object_story_id(squad.id)) then return end
-                    end
+local delay = 1130
+local next_check = 0
+local is_whitelisted_map = nil
+function npc_on_update(npc)
+    if is_whitelisted_map == false then return end
 
-                    local actor_comm = get_actor_true_community()
-                    if north_factions[actor_comm] == 1 then return end
+    local tg = time_global()
+    if tg < next_check and next_check - tg <= delay then return end
+    next_check = tg + delay
 
-                    local npc_viz = npc:get_visual_name()
-                    if not ini_capture:section_exist(npc_viz) then return end
+    if is_whitelisted_map == nil then
+        is_whitelisted_map = (whitelisted_maps[level.name()] == 1)
+        if not is_whitelisted_map then return end
+    end
 
-                    local npc_armor_path = ini_capture:r_string(npc_viz,"model_path")
-                    local ini_npc_armor = ini_file(npc_armor_path)
-                    local npc_armor_section = ini_npc_armor:r_string("bone_protection","bones_protection_sect")
-                    local npc_bone_profile_name = ini_bones:r_string(npc_armor_section,"bone_profile")
-                    --printf(npc_bone_profile_name)
+    if not (npc and IsStalker(npc)) then return end
+    if north_factions[get_actor_true_community()] == 1 then return end
+    if important_npcs[npc:section()] then return end
 
-                    if npc_bone_profile_name == "body_damage_035" or npc_bone_profile_name == "body_damage_040" or
-                    npc_bone_profile_name == "body_damage_043" or npc_bone_profile_name == "body_damage_045" or
-                    npc_bone_profile_name == "body_damage_047" or npc_bone_profile_name == "body_damage_050" then
-                        if grok_nes_artifacts.is_protected(npc) then return end
+    local npc_id = npc:id()
+    if get_object_story_id(npc_id) then return end
+    if npc:has_info("npcx_is_companion") then return end
 
-                        if npc then
-                            npc:set_health_ex(0.0)
-                            dte.CreateTimeEvent("grok_nes", "grok_nes_despawn", 0.15, function()
-                                alife():release(alife():object(npc:id()))
-                                return true
-                            end)
-                        end
-                        --printf("// GNES: An exoskeleton got deleted: %s", npc:section())
-                    end
-                end
-            end
+    local squad = get_object_squad(npc)
+    if squad and get_object_story_id(squad.id) then return end
+
+    local npc_viz = npc:get_visual_name()
+    if not is_exo_visual(npc_viz) then return end
+
+    if grok_nes_artifacts.is_protected(npc) then return end
+
+    npc:set_health_ex(0.0)
+    dte.CreateTimeEvent("grok_nes", "grok_nes_despawn_" .. npc_id, 0.15, function()
+        local se_obj = alife():object(npc_id)
+        if se_obj then
+            alife():release(se_obj)
         end
-    else return end
+        return true
+    end)
 end
 
 function on_game_start()
