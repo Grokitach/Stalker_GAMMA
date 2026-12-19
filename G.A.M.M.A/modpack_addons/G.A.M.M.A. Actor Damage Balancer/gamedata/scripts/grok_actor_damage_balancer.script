@@ -681,10 +681,37 @@ function perk_based_artefacts.actor_on_before_hit(s_hit, bone_id, flags) end
 function perk_based_artefacts.actor_on_hit_callback(obj, amount, local_direction, who, bone_index) end
 function perk_based_artefacts.actor_on_before_death(whoID, flags) end
 
+local pba_sun_fire_damage = 0
+local sun_burn_hit = { type = hit.burn }
+if pba.artefact_on_before_hit_functions then
+	pba.artefact_on_before_hit_functions.af_sun = function(actor, artefact_count, artefact_ids, artefact_names, s_hit, bone_id, flags)
+		local af_lucifer = pba.artefact_props.af_lucifer
+		if not (af_lucifer and af_lucifer:check_lucifer()) then
+			return
+		end
+
+		local af_sun = pba.artefact_props.af_sun
+		if not (af_sun and af_sun.valid_hits[s_hit.type]) then
+			return
+		end
+
+		pba_sun_fire_damage = af_sun.fire_damage[math.min(artefact_count, 5)] or 0
+		local snd = xr_sound.get_safe_sound_object("perk_based_artefacts\\fire" .. math.random(3))
+		if snd then
+			snd:play(actor, 0, sound_object.s2d)
+			snd.volume = 0.8
+			snd.frequency = random_float(0.6, 1)
+		end
+	end
+end
+
 function PBA_a_obh(shit, bone_id, flags)
 	--trace('Firing PBA >> actor_on_before_hit')
-	pba.last_hit = hit(shit)
+	pba_sun_fire_damage = 0
+	local hit_copy = hit(shit)
+	pba.last_hit = hit_copy
 	perk_based_artefacts.process_artefacts(perk_based_artefacts.artefact_on_before_hit_functions, shit, bone_id, flags)
+	pba.last_hit = hit_copy
 end
 
 function PBA_a_ohc(obj, amount, local_direction, who, bone_index)
@@ -753,7 +780,8 @@ function shit_booster(shit, bone_id, k_ap)
 		end
 	end
 
-	player_protection, limiter, armor_protection, helmet_protection, armor_bone_value, helmet_bone_value, premitigation = get_protection(shit,bone_id,k_ap)
+	local player_protection, limiter, armor_protection, helmet_protection, armor_bone_value, helmet_bone_value, premitigation = get_protection(shit,bone_id,k_ap)
+	local hit_headshot, hit_elemental, hit_no_pen, hit_hit_type = headshot, elemental, no_pen, hit_type
 
 	if shit.type ~= hit.fire_wound then
 		premitigation = 0
@@ -785,6 +813,8 @@ function shit_booster(shit, bone_id, k_ap)
 	-- etapomom: run on_before_hit before doing armor math
 	local pbadamage = hit(shit)
 	PBA_a_obh(pbadamage, bone_id, flags)
+	local sun_fire_damage = pba_sun_fire_damage
+	pba_sun_fire_damage = 0
 	shit.power = pbadamage.power
 
 	-- Body part damage multiplier (already applied by engine in shit.power)
@@ -793,7 +823,15 @@ function shit_booster(shit, bone_id, k_ap)
 	shit.power = shit.power * body_part_mult
 
 	protection_premitigation = ( 1 - premitigation ) * ( 1 - player_protection )
-	damage = shit.power * ( 1 - premitigation ) * ( 1 - player_protection )
+	local phys_damage = shit.power * ( 1 - premitigation ) * ( 1 - player_protection )
+	if sun_fire_damage > 0 then
+		local burn_protection = get_protection(sun_burn_hit, bone_id)
+		headshot, elemental, no_pen, hit_type = hit_headshot, hit_elemental, hit_no_pen, hit_hit_type
+		phys_damage = phys_damage * ( 1 - sun_fire_damage )
+		damage = phys_damage + shit.power * sun_fire_damage * ( 1 - burn_protection )
+	else
+		damage = phys_damage
+	end
 
 	printf('//Hit in bone %s by damages: %s', hitboxes[bone_id], shit.power)
 	printf('//BRC Mitigation by BRC = %s | Flat protection = %s | Combined protection = %s', premitigation, player_protection, protection_premitigation)
@@ -840,18 +878,19 @@ function shit_booster(shit, bone_id, k_ap)
 	actor:set_health_ex(actor.health - damage)
 
 	-- Bleed rework: 10 times less chance of bleeding, scaling with damage, but bleeding power is increased in actor ltx
-	if no_pen == 0 then
+	if hit_no_pen == 0 and sun_fire_damage < 1 then
 		if shit.type == hit.fire_wound or shit.type == hit.wound then
+			local bleed_damage = sun_fire_damage > 0 and math.min(phys_damage, damage) or damage
 			local bleed_chance = math.random(1,100)
-			local bleed_mult = 1 + damage
+			local bleed_mult = 1 + bleed_damage
 			local bleed_score = bleed_chance * bleed_mult
-			local bleed_power = damage
+			local bleed_power = bleed_damage
 			if bleed_score >= 81 then
 				if bleed_power < 0.20 then
 					bleed_power = 0.20
 				end
 
-				actor:cast_Actor():conditions():AddWound(bleed_power, hit_type, bone_id)
+				actor:cast_Actor():conditions():AddWound(bleed_power, hit_hit_type, bone_id)
 			end
 		end
 	end
@@ -860,7 +899,7 @@ function shit_booster(shit, bone_id, k_ap)
 
 	previous_hitbox = bone_id
 
-	if elemental == 1 then
+	if hit_elemental == 1 then
 		helmet = actor:item_in_slot(12)
 		if helmet then
 			local cond = helmet:condition()
@@ -880,8 +919,8 @@ function shit_booster(shit, bone_id, k_ap)
 		end
 	end
 
-	if elemental == 0 then
-		if headshot == 1 then
+	if hit_elemental == 0 then
+		if hit_headshot == 1 then
 			helmet = actor:item_in_slot(12)
 			if helmet then
 				local cond = helmet:condition()
