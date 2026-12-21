@@ -1,0 +1,90 @@
+local visited_levels = {}
+local s_find = string.find
+
+local INIT_STALKER_FACTOR = 1.0
+local INIT_MONSTER_FACTOR = 1.0
+local INIT_FILL_RATIO = 0.5
+
+local function save_state(m_data)
+	m_data.zcp_initial_visited = visited_levels
+end
+
+local function load_state(m_data)
+	visited_levels = m_data.zcp_initial_visited or {}
+end
+
+local function populate_level_half()
+	if not (smr_pop and smr_civil_war and SIMBOARD and db.actor) then
+		return
+	end
+
+	local curr_time = game.get_game_time()
+
+	for _, v in pairs(SIMBOARD.smarts) do
+		local smart = v.smrt
+		if smart and smart.is_on_actor_level and not smart.disabled
+		and smart.respawn_params and smart.already_spawned
+		and simulation_objects.available_by_id[smart.id] ~= false then
+
+			if not smart.faction then
+				smart.faction = smart.default_faction
+			end
+
+			local spawned_for_smart = 0
+
+			for k, params in pairs(smart.respawn_params) do
+				if params.num and params.squads and smart.already_spawned[k]
+				and (smart.faction_controlled == nil or (smart.faction ~= nil and params.faction == smart.faction)) then
+
+					local max_count = tonumber(xr_logic.pick_section_from_condlist(db.actor, smart, params.num) or 0)
+					local k2 = params.squads[1]
+
+					if k2 and ini_sys:r_bool_ex(k2, "common") then
+						if s_find(k2, "simulation") or s_find(k2, "zombied") then
+							max_count = round_idp(max_count * INIT_MONSTER_FACTOR)
+						elseif s_find(k2, "sim_squad") then
+							max_count = round_idp(max_count * INIT_STALKER_FACTOR)
+						end
+					end
+
+					local target_count = math.ceil(max_count * INIT_FILL_RATIO)
+
+					while smart.already_spawned[k].num < target_count do
+						local random_squad = params.squads[math.random(1, #params.squads)]
+						local squad = smr_pop.smr_handle_spawn(random_squad, smart)
+						if squad then
+							squad.respawn_point_id = smart.id
+							squad.respawn_point_prop_section = k
+							for m in squad:squad_members() do
+								SIMBOARD:setup_squad_and_group(m.object)
+							end
+							smr_civil_war.setup_civil_war_squad(squad, smart:name())
+							smart.already_spawned[k].num = smart.already_spawned[k].num + 1
+							spawned_for_smart = spawned_for_smart + 1
+						else
+							break
+						end
+					end
+				end
+			end
+
+			if spawned_for_smart > 0 then
+				smart.last_respawn_update = curr_time
+			end
+		end
+	end
+end
+
+local function actor_on_first_update()
+	local lvl = level.name()
+	if lvl and not visited_levels[lvl] then
+		visited_levels[lvl] = true
+		populate_level_half()
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+end
