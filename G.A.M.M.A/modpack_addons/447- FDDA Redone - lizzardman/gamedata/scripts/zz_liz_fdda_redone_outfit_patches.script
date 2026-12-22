@@ -100,13 +100,12 @@ end
 
 function play_animation(obj, section_name, apply_time_normalized)
     if not is_valid_game_obj(obj) then return end
-    local obj_id = obj:id()
+    local obj_id, obj_sec = obj:id(), obj:section()
     if outfit_in_use[obj_id] then return end
 
     outfit_in_use[obj_id] = true
 
     local action = lam2.get_template_action_play_animation()
-    action.item = obj
     action.sec = section_name
     action.only_allow_movekeys = mcm_allow_movement
     action.disable_input = not mcm_allow_movement
@@ -117,20 +116,11 @@ function play_animation(obj, section_name, apply_time_normalized)
         --remove patch in the middle of the animation
         if not self.patch_action_done and time > self.duration * self.apply_time then
             self.patch_action_done = true
-            local current_id = nil
-            pcall(function()
-                if self.item then
-                    current_id = self.item:id()
-                end
-            end)
-            if current_id then
-                outfit_in_use[current_id] = nil
-            else
-                outfit_in_use[obj_id] = nil
-            end
-
-            if is_valid_game_obj(self.item) then
-                originalMPA(self.item)
+            outfit_in_use[obj_id] = nil
+            -- the outfit can be gone by now, and pcall does not catch the crash of touching a deleted object
+            local item = level.object_by_id(obj_id)
+            if item and item:section() == obj_sec then
+                originalMPA(item)
             elseif self.stop then
                 pcall(function() self:stop() end)
             end
@@ -138,14 +128,8 @@ function play_animation(obj, section_name, apply_time_normalized)
     end
     action.on_skip = function (self)
         lam2.log("[PATCH ANIMATION] On Skip called: Patch action done: %s", self.patch_action_done)
-        local target_id = obj_id
-        pcall(function()
-            if self.item and self.item:id() then
-                target_id = self.item:id()
-            end
-        end)
-        if not self.patch_action_done and target_id then
-            outfit_in_use[target_id] = nil
+        if not self.patch_action_done then
+            outfit_in_use[obj_id] = nil
         end
     end
 
