@@ -176,61 +176,38 @@ function server_entity_on_unregister(squad)
 
 end
 
-function on_enemy_eval(obj, enemy, flags)
+-- the guarded smart whose guards include this object, if any
+local function guarded_smart_of(obj)
+	local squad = get_object_squad(obj)
+	local id = squad and squad.id
+	if not id then return end
 	for smart_name, t in pairs(guarded_smarts) do
 		for i = 1, #t do
-			local squad = alife_object(t[i])
-
-			if squad and squad.commander_id then
-				for se_npc in squad:squad_members() do
-					local npc = level.object_by_id(se_npc.id)
-					local smarts_faction = guards_t[smart_name] and guards_t[smart_name].smart_faction
-					if npc and smarts_faction then
-
-						local is_enemy
-
-						local enemys_faction = character_community(enemy)
-						local enemy_to_faction = game_relations.is_factions_enemies(smarts_faction, enemys_faction)
-
-						local objs_faction = character_community(obj)
-						local obj_to_faction = game_relations.is_factions_enemies(smarts_faction, objs_faction)
-
-
-						-- npc obj AND enemy hostile/friendly to faction (true/false)
-						if npc:id() == obj:id() then
-							is_enemy = enemy_to_faction
-
-						-- npc enemy AND obj hostile/friendly to faction (true/false)
-						elseif npc:id() == enemy:id() then
-							is_enemy = obj_to_faction
-						end
-
-						if is_enemy ~= nil and is_enemy == false then
-							flags.override = true
-							flags.result = false
-						end
-
-
-						-- guard vs guard
-						for ii = 1, #guarded_smarts[smart_name] do
-							local squad_2 = alife_object(guarded_smarts[smart_name][ii])
-							if squad_2 and squad_2.commander_id then
-								for se_npc_2 in squad_2:squad_members() do
-									local npc_2 = level.object_by_id(se_npc_2.id)
-									if npc_2 and ( (npc:id() == obj:id() and npc_2:id() == enemy:id()) or (npc:id() == enemy:id() and npc_2:id() == obj:id()) ) then
-										flags.override = true
-										flags.result = false
-									end
-								end
-							end
-						end
-
-					end
-				end
-			end
+			if t[i] == id then return smart_name end
 		end
 	end
+end
 
+local function smart_faction_of(smart_name)
+	return smart_name and guards_t[smart_name] and guards_t[smart_name].smart_faction
+end
+
+local function at_peace(faction, other)
+	return faction and game_relations.is_factions_enemies(faction, character_community(other)) == false
+end
+
+-- Asked for every enemy check of every NPC, so leave at once unless a guard is involved
+function on_enemy_eval(obj, enemy, flags)
+	local obj_smart, enemy_smart = guarded_smart_of(obj), guarded_smart_of(enemy)
+	if not (obj_smart or enemy_smart) then return end
+
+	local obj_side, enemy_side = smart_faction_of(obj_smart), smart_faction_of(enemy_smart)
+
+	-- a guard leaves alone, and is left alone by, whoever his smart's faction isn't hostile to; guards of one smart don't fight each other
+	if at_peace(obj_side, enemy) or at_peace(enemy_side, obj) or (obj_side and obj_smart == enemy_smart) then
+		flags.override = true
+		flags.result = false
+	end
 end
 ---------------------------------------------------------------------------
 
