@@ -1,0 +1,100 @@
+local visited_levels = {}
+local s_find = string.find
+
+local INIT_STALKER_FACTOR = 0.5
+local INIT_MONSTER_FACTOR = 0.5
+local INIT_FILL_RATIO = 0.65
+
+local function save_state(m_data)
+	m_data.zcp_initial_visited = visited_levels
+end
+
+local function load_state(m_data)
+	visited_levels = m_data.zcp_initial_visited or {}
+end
+
+local function populate_smart_section(smart, k, params)
+	if not (params.num and params.squads) then
+		return
+	end
+	if #params.squads == 0 then
+		printf("! [zcp_init_pop] ERROR: empty spawn_squads list on %s [%s]", smart:name(), tostring(k))
+		return
+	end
+	if smart.faction_controlled ~= nil and (smart.faction == nil or params.faction ~= smart.faction) then
+		return
+	end
+
+	local max_count = tonumber(xr_logic.pick_section_from_condlist(db.actor, smart, params.num) or 0)
+	local k2 = params.squads[1]
+
+	if k2 and ini_sys:r_bool_ex(k2, "common") then
+		if s_find(k2, "simulation") or s_find(k2, "zombied") then
+			max_count = round_idp(max_count * INIT_MONSTER_FACTOR)
+		elseif s_find(k2, "sim_squad") then
+			max_count = round_idp(max_count * INIT_STALKER_FACTOR)
+		end
+	end
+
+	local target_count = math.ceil(max_count * INIT_FILL_RATIO)
+	local smart_board = SIMBOARD.smarts[smart.id]
+
+	for _ = 1, target_count do
+		if smart.max_population > 0 and smart_board and smart_board.population >= smart.max_population then
+			break
+		end
+
+		local random_squad = params.squads[math.random(1, #params.squads)]
+		local squad = smr_pop.smr_handle_spawn(random_squad, smart)
+		if not squad then
+			break
+		end
+
+		for m in squad:squad_members() do
+			SIMBOARD:setup_squad_and_group(m.object)
+		end
+		smr_civil_war.setup_civil_war_squad(squad, smart:name())
+
+		squad.assigned_target_id = smart.id
+		squad.current_target_id = smart.id
+		squad.current_action = 0
+	end
+end
+
+local function populate_level_half()
+	if not (smr_pop and smr_civil_war and SIMBOARD and db.actor) then
+		printf("! [zcp_init_pop] ERROR: missing dependencies (smr_pop=%s, smr_civil_war=%s, SIMBOARD=%s, actor=%s)",
+			tostring(smr_pop ~= nil), tostring(smr_civil_war ~= nil), tostring(SIMBOARD ~= nil), tostring(db.actor ~= nil))
+		return
+	end
+
+	for _, v in pairs(SIMBOARD.smarts) do
+		local smart = v.smrt
+		if smart and smart.is_on_actor_level and not smart.disabled
+		and smart.respawn_params
+		and simulation_objects.available_by_id[smart.id] ~= false then
+
+			if not smart.faction then
+				smart.faction = smart.default_faction
+			end
+
+			for k, params in pairs(smart.respawn_params) do
+				populate_smart_section(smart, k, params)
+			end
+		end
+	end
+end
+
+local function actor_on_first_update()
+	local lvl = level.name()
+	if lvl and not visited_levels[lvl] then
+		visited_levels[lvl] = true
+		populate_level_half()
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+end

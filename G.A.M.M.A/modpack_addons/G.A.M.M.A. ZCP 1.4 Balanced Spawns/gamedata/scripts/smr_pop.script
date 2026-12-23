@@ -1382,65 +1382,73 @@ end
 
 -- sim_board.simulation_board:create_squad()
 function adjust_squad_size(squad, smart)
-    if not ini_sys:r_bool_ex(squad:section_name(),"common") then
-        return
-    end
-    local variance
-    local squad_size
-    if is_squad_monster[ini_sys:r_string_ex(squad:section_name(), "faction")] then
-        variance = smr_mutants_mcm.get_config("squad_size_variance")
-        squad_size = smr_mutants_mcm.get_config("squad_size")
-    else
-        variance = smr_stalkers_mcm.get_config("squad_size_variance")
-        squad_size = smr_stalkers_mcm.get_config("squad_size")
-    end
-    local varf = math.random(-variance, variance)
-    local fac = varf + squad_size
-    if (fac == 1.0) then
-        smr_debug.get_log().info("population", "no adjustment to squad size for %s", squad:section_name())
-        return
-    end
-    if get_story_squad(squad:section_name()) then
-        smr_debug.get_log().warn("population", "no adjustment to squad size for %s (story squad)", squad:section_name())
-        return
-    end
-    
-    local target_count = squad:npc_count() * fac
-    local target_diff = target_count - squad:npc_count()
-    smr_debug.get_log().info("population", "adjusting squad %s size: from %s to %s (diff: %s, factor: %s)", squad:section_name(), squad:npc_count(), target_count, target_diff, fac)
-    if (target_diff > 0) then
-        for i=target_diff, 0, -1 do
-            if i < 1 then
-                if (random() < i) then
-                    add_random_npc_to_squad(squad, smart)
-                end
-                break
-            else
-                add_random_npc_to_squad(squad, smart)
-            end
-        end
-        smr_debug.get_log().info("population", "adjusted squad %s size up: new count is %s", squad:section_name(), squad:npc_count())
-    elseif (target_diff < 0) then
-        for i, id in ipairs(get_squad_member_ids(squad)) do
-            local sim = alife()
-            local se_obj = sim:object(id)
-            if (target_diff >= 0) then
-                break
-            elseif (target_diff < -1) then
-                alife_release(se_obj)
-                target_diff = target_diff + 1
-            elseif (target_diff == -1) then
-                release_npc_or_squad(se_obj, squad)
-                target_diff = target_diff + 1
-            else
-                if random() < target_diff then
-                    alife_release(se_obj)
-                end
-                break
-            end
-        end
-        smr_debug.get_log().info("population", "adjusted squad %s size down: new count is %s", squad:section_name(), squad:npc_count())
-    end
+	if not ini_sys:r_bool_ex(squad:section_name(), "common") then
+		return
+	end
+
+	local variance
+	local squad_size
+	if is_squad_monster[ini_sys:r_string_ex(squad:section_name(), "faction")] then
+		variance = smr_mutants_mcm.get_config("squad_size_variance")
+		squad_size = smr_mutants_mcm.get_config("squad_size")
+	else
+		variance = smr_stalkers_mcm.get_config("squad_size_variance")
+		squad_size = smr_stalkers_mcm.get_config("squad_size")
+	end
+
+	local varf = (variance and variance > 0) and ((random() * 2 - 1) * variance) or 0
+	local fac = math.max(0.1, varf + squad_size)
+
+	if fac == 1.0 then
+		smr_debug.get_log().info("population", "no adjustment to squad size for %s", squad:section_name())
+		return
+	end
+
+	if get_story_squad(squad:section_name()) then
+		smr_debug.get_log().warn("population", "no adjustment to squad size for %s (story squad)", squad:section_name())
+		return
+	end
+
+	local target_count = squad:npc_count() * fac
+	local target_diff = target_count - squad:npc_count()
+	smr_debug.get_log().info("population", "adjusting squad %s size: from %s to %s (diff: %s, factor: %s)", squad:section_name(), squad:npc_count(), target_count, target_diff, fac)
+
+	if target_diff > 0 then
+		for i = target_diff, 0, -1 do
+			if i < 1 then
+				if random() < i then
+					add_random_npc_to_squad(squad, smart)
+				end
+				break
+			else
+				add_random_npc_to_squad(squad, smart)
+			end
+		end
+		smr_debug.get_log().info("population", "adjusted squad %s size up: new count is %s", squad:section_name(), squad:npc_count())
+	elseif target_diff < 0 then
+		local sim = alife()
+		for _, id in ipairs(get_squad_member_ids(squad)) do
+			if squad:npc_count() <= 1 then
+				break
+			end
+			local se_obj = sim:object(id)
+			if not se_obj then
+				break
+			end
+			if target_diff >= 0 then
+				break
+			elseif target_diff <= -1 then
+				alife_release(se_obj)
+				target_diff = target_diff + 1
+			else
+				if random() < -target_diff then
+					alife_release(se_obj)
+				end
+				break
+			end
+		end
+		smr_debug.get_log().info("population", "adjusted squad %s size down: new count is %s", squad:section_name(), squad:npc_count())
+	end
 end
 
 -- simulation_board:fill_start_position()
