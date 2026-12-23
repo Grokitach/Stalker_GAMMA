@@ -3,7 +3,7 @@ local s_find = string.find
 
 local INIT_STALKER_FACTOR = 0.5
 local INIT_MONSTER_FACTOR = 0.5
-local INIT_FILL_RATIO = 0.5
+local INIT_FILL_RATIO = 0.65
 
 local function save_state(m_data)
 	m_data.zcp_initial_visited = visited_levels
@@ -14,7 +14,11 @@ local function load_state(m_data)
 end
 
 local function populate_smart_section(smart, k, params)
-	if not (params.num and params.squads and smart.already_spawned[k]) then
+	if not (params.num and params.squads) then
+		return
+	end
+	if #params.squads == 0 then
+		printf("! [zcp_initial_map_pop] ERROR: empty spawn_squads list on %s [%s]", smart:name(), tostring(k))
 		return
 	end
 	if smart.faction_controlled ~= nil and (smart.faction == nil or params.faction ~= smart.faction) then
@@ -33,33 +37,37 @@ local function populate_smart_section(smart, k, params)
 	end
 
 	local target_count = math.ceil(max_count * INIT_FILL_RATIO)
+	local smart_board = SIMBOARD.smarts[smart.id]
 
-	while smart.already_spawned[k].num < target_count do
+	for _ = 1, target_count do
+		if smart.max_population > 0 and smart_board and smart_board.population >= smart.max_population then
+			break
+		end
+
 		local random_squad = params.squads[math.random(1, #params.squads)]
 		local squad = smr_pop.smr_handle_spawn(random_squad, smart)
 		if not squad then
 			break
 		end
 
-		squad.respawn_point_id = smart.id
-		squad.respawn_point_prop_section = k
 		for m in squad:squad_members() do
 			SIMBOARD:setup_squad_and_group(m.object)
 		end
 		smr_civil_war.setup_civil_war_squad(squad, smart:name())
-		smart.already_spawned[k].num = smart.already_spawned[k].num + 1
 	end
 end
 
 local function populate_level_half()
 	if not (smr_pop and smr_civil_war and SIMBOARD and db.actor) then
+		printf("! [zcp_initial_map_pop] ERROR: missing dependencies (smr_pop=%s, smr_civil_war=%s, SIMBOARD=%s, actor=%s)",
+			tostring(smr_pop ~= nil), tostring(smr_civil_war ~= nil), tostring(SIMBOARD ~= nil), tostring(db.actor ~= nil))
 		return
 	end
 
 	for _, v in pairs(SIMBOARD.smarts) do
 		local smart = v.smrt
 		if smart and smart.is_on_actor_level and not smart.disabled
-		and smart.respawn_params and smart.already_spawned
+		and smart.respawn_params
 		and simulation_objects.available_by_id[smart.id] ~= false then
 
 			if not smart.faction then
