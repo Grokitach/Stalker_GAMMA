@@ -1990,27 +1990,35 @@ end
 -----------------------------------------------------------------------------------
 -- Weapons
 -----------------------------------------------------------------------------------
+local hp_whitelist = {
+	["ammo_12x70_buck"] = true,
+	["ammo_357_hp_mag"] = true,
+	["ammo_11.43x23_hydro"] = true,
+	["ammo_7.62x25_p"] = true,
+	["ammo_9x18_pmm"] = true,
+	["ammo_9x19_pbp"] = true,
+}
+
 function give_suitable_ammo(first_speaker, second_speaker)
-	local wpns = {}
-	local wpn_1 = db.actor:item_in_slot(2)
-	if wpn_1 and IsWeapon(wpn_1) then
-		wpns[#wpns + 1] = wpn_1:section()
-	end
-	
-	local wpn_2 = db.actor:item_in_slot(3)
-	if wpn_2 and IsWeapon(wpn_2) then
-		wpns[#wpns + 1] = wpn_2:section()
-	end
-	
-	for i=1,#wpns do
-		local section = wpns[i]
-		local ammo = parse_list(ini_sys,section,"ammo_class")
-		if ammo and #ammo > 0 then
-			local ammo_sec = ammo[1]
-			local box_size = ini_sys:r_u32(ammo_sec, "box_size")
-			alife_create_item(ammo_sec, db.actor, { ammo = box_size })
-			
-			news_manager.relocate_item(db.actor, "in", ammo_sec, box_size)
+	local rewarded = 0
+	for _, slot in ipairs({1, 3, 2}) do
+		if rewarded >= 2 then break end
+		local wpn = db.actor:item_in_slot(slot)
+		if wpn and IsWeapon(wpn) then
+			local ammo = parse_list(ini_sys, wpn:section(), "ammo_class")
+			if ammo and #ammo > 0 and ammo[1] ~= "ammo_knife" then
+				local ammo_sec = ammo[1]
+				for j = 1, #ammo do
+					if hp_whitelist[ammo[j]] then
+						ammo_sec = ammo[j]
+						break
+					end
+				end
+				local box_size = ini_sys:r_u32(ammo_sec, "box_size")
+				alife_create_item(ammo_sec, db.actor, { ammo = box_size })
+				news_manager.relocate_item(db.actor, "in", ammo_sec, box_size)
+				rewarded = rewarded + 1
+			end
 		end
 	end
 end
