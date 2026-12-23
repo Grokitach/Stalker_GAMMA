@@ -1,0 +1,44 @@
+local TARGET_NAME = "zaton_a2_ph_rupor"
+local MIN_DIST = 3.5
+local MAX_DIST = 15.0
+
+local function is_called_by_target_rupor()
+    if level.name() ~= "zaton" then
+        return false
+    end
+
+    for level_idx = 2, 7 do
+        if not debug.getinfo(level_idx, "f") then break end
+
+        local local_idx = 1
+        while true do
+            local name, val = debug.getlocal(level_idx, local_idx)
+            if not name then break end
+
+            if type(val) == "userdata" and type(val.name) == "function" and val:name() == TARGET_NAME then
+                return true
+            end
+
+            local_idx = local_idx + 1
+        end
+    end
+
+    return false
+end
+
+function on_game_start()
+    local orig_get_safe = xr_sound.get_safe_sound_object
+    xr_sound.get_safe_sound_object = function(path, ...)
+        local snd = orig_get_safe(path, ...)
+        if snd and path and string.find(tostring(path), "anomaly_radio_addon") and is_called_by_target_rupor() then
+            CreateTimeEvent("rupor_vol_fix", "boost", 0.05, function()
+                if snd:playing() then
+                    snd.min_distance = MIN_DIST
+                    snd.max_distance = MAX_DIST
+                end
+                return true
+            end)
+        end
+        return snd
+    end
+end
