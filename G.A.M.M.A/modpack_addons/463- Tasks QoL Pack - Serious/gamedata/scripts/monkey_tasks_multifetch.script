@@ -1,0 +1,88 @@
+OldTasksMultifetchOnDescrNews = tasks_multifetch.on_descr_news
+
+local gts = game.translate_string
+
+local function format_multifetch_count(sec, num)
+	if not sec then return tostring(num) end
+
+	if IsItem("ammo", sec) then
+		local box_size = ini_sys:r_float_ex(sec, "box_size") or 1
+		if box_size > 1 then
+			return tostring(num * box_size)
+		end
+	elseif IsItem("multiuse", sec) then
+		local max_uses = ini_sys:r_float_ex(sec, "max_uses") or 1
+		if max_uses > 1 then
+			return tostring(num * max_uses)
+		end
+	end
+
+	return tostring(num)
+end
+
+task_functor.multifetch_task_descr_functor = function(tid, _, __, t, ondescr)
+	if not ondescr and t and t.stage == 1 then
+		return gts("st_return_for_reward")
+	end
+
+	local ini = task_manager.task_ini
+	if not (ini and tid and ini:section_exist(tid)) then return "" end
+
+	local txt = {}
+	local function ti(x)
+		table.insert(txt, x)
+	end
+
+	local first = true
+	if not ondescr then ti(gts("st_multifetch_1")) end
+
+	local i = 1
+	while true do
+		local sec = ini:r_string_ex(tid, "required_item_" .. i)
+		if not sec then break end
+
+		local num = ini:r_float_ex(tid, "required_item_" .. i .. "_num") or 1
+		local cond = ini:r_float_ex(tid, "required_item_" .. i .. "_cond")
+		local iname = ini_sys:r_string_ex(sec, "inv_name") or sec
+
+		local condtext = ""
+		if cond then
+			condtext = strformat(gts("st_multifetch_2"), math.floor(cond * 100))
+		end
+		local counttext = format_multifetch_count(sec, num)
+		ti(strformat("%s%s x %s%s", (first and ondescr) and "" or " ", gts(iname), counttext, condtext))
+		first = false
+		i = i + 1
+	end
+
+	if ini:r_string_ex(tid, "optional_item_1") then
+		ti("")
+		ti(gts("st_multifetch_3"))
+	end
+
+	i = 1
+	while true do
+		local sec = ini:r_string_ex(tid, "optional_item_" .. i)
+		if not sec then break end
+
+		local num = ini:r_float_ex(tid, "optional_item_" .. i .. "_num") or 1
+		local cond = ini:r_float_ex(tid, "optional_item_" .. i .. "_cond")
+		local iname = ini_sys:r_string_ex(sec, "inv_name") or sec
+
+		local condtext = ""
+		if cond then
+			condtext = strformat(gts("st_multifetch_2"), math.floor(cond * 100))
+		end
+		local counttext = format_multifetch_count(sec, num)
+		ti(strformat(" %s x %s%s", gts(iname), counttext, condtext))
+		i = i + 1
+	end
+
+	return table.concat(txt, "\\n")
+end
+
+function tasks_multifetch.on_descr_news(tid)
+	local msg = task_functor.multifetch_task_descr_functor(tid,nil,nil,nil,true)
+	db.actor:give_talk_message2(game.translate_string("st_multifetch_4"), msg, "ui_inGame2_Polucheni_koordinaty_taynika", "iconed_answer_item", tid)
+	return true
+end
