@@ -43,6 +43,7 @@ local sqrt = math.sqrt
 
 local CreateTimeEvent = demonized_time_events.CreateTimeEvent
 local RemoveTimeEvent = demonized_time_events.RemoveTimeEvent
+local ResetTimeEvent = demonized_time_events.ResetTimeEvent
 local process_queue = demonized_concurrent_queues.process_queue
 local remove_queue = demonized_concurrent_queues.remove_queue
 
@@ -2727,9 +2728,9 @@ end
 local function dynamic_anomaly_loop_processor(queue_key, anom_state)
 	local actor = db.actor
 	if not actor then
-		-- Actor not loaded yet, reschedule loop to check in 1 sec
-		CreateTimeEvent(queue_key, "check", 1.0, dynamic_anomaly_loop_processor, queue_key, anom_state)
-		return true
+		-- Actor not loaded yet, check again in 1 sec
+		ResetTimeEvent(queue_key, "check", 1.0)
+		return false
 	end
 
 	-- tg = time_global()
@@ -2765,30 +2766,18 @@ local function dynamic_anomaly_loop_processor(queue_key, anom_state)
 		end
 		anom_state.was_near_actor = true
 
-		-- Reschedule for standard high-speed update 100ms
-		CreateTimeEvent(queue_key, "check", 0.1, dynamic_anomaly_loop_processor, queue_key, anom_state)
+		-- Standard high-speed update 100ms
+		ResetTimeEvent(queue_key, "check", 0.1)
 	else
 		-- [OUTSIDE THE ACTIVE ZONE]
-		if anom_state.was_near_actor then
-			detector_functions.detector_anomaly_remove_factor(detector_functions, anom_state, actor, distance_to_sqr, radius_sqr, true)
-			anom_state.was_near_actor = nil
-			-- Just left the zone, reschedule
-			CreateTimeEvent(queue_key, "check", 0.1, dynamic_anomaly_loop_processor, queue_key, anom_state)
-		else
-			if distance_to_sqr > (radius_sqr * 2) then
-				-- Put the thread to sleep for 45 sec
-				CreateTimeEvent(queue_key, "check", 45.0, dynamic_anomaly_loop_processor, queue_key, anom_state)
-			else
-				detector_functions.detector_anomaly_remove_factor(detector_functions, anom_state, actor, distance_to_sqr, radius_sqr, true)
-				-- Mid-range buffer update speed 15 sec sleep
-				CreateTimeEvent(queue_key, "check", 15.0, dynamic_anomaly_loop_processor, queue_key, anom_state)
-			end
-		end
+		detector_functions.detector_anomaly_remove_factor(detector_functions, anom_state, actor, distance_to_sqr, radius_sqr, true)
+		anom_state.was_near_actor = nil
+
+		-- Sleep until the actor could reach the zone at 12 m/s, 15 sec at most
+		local gap = sqrt(distance_to_sqr) - anom_state.radius
+		ResetTimeEvent(queue_key, "check", clamp(gap / 12, 0.1, 15))
 	end
-
-	return true
 end
-
 
 bind_anomaly_field_spawn = bind_anomaly_field.anomaly_field_binder.net_spawn
 bind_anomaly_field.anomaly_field_binder.net_spawn = function(self, se_abstract)
@@ -2796,7 +2785,7 @@ bind_anomaly_field.anomaly_field_binder.net_spawn = function(self, se_abstract)
 		return false
 	end
 
-	self.spawn_position = self.object:position()
+	self.spawn_position = vector():set(self.object:position())
 	self.section = self.object:section()
 
 	if not anomaly_detector_ignore[self.section] then
@@ -2817,14 +2806,10 @@ bind_anomaly_field.anomaly_field_binder.net_spawn = function(self, se_abstract)
 	self.update_key = self.object:name() .. "_update"
 
 	local anom_zone_data = utils_stpk.get_anom_zone_data(alife_object(self.object:id()))
-	if anom_zone_data and anom_zone_data.shapes and anom_zone_data.shapes[1] and anom_zone_data.shapes[1].radius then
-	self.radius_sqr = anomalies_near_actor_radii[section] or (anom_zone_data.shapes[1].radius + 6)
-		self.radius_sqr = self.radius_sqr * self.radius_sqr
-	else
-		self.radius_sqr = get_anomaly_behaviour_radius(section)
-	end
+	local shape_radius = anom_zone_data and anom_zone_data.shapes and anom_zone_data.shapes[1] and anom_zone_data.shapes[1].radius
+	self.radius_sqr = get_anomaly_behaviour_radius(section, shape_radius)
 	self.radius = sqrt(self.radius_sqr)
-	self.behaviour_radius_sqr = get_anomaly_behaviour_radius(section)
+	self.behaviour_radius_sqr = self.radius_sqr
 
 	-- Create a string identifier per instance
 	local queue_key = "da_anom_loop_" .. self.object:id()
@@ -2866,10 +2851,11 @@ end
 --	  3. max_radius -- max hit radius defined in level config
 --	  4. 3 -- default radius
 --	  5. p.2,3,4 or 5 is then added 1 and multiplied by 2
-function get_anomaly_behaviour_radius(section)
-	local radius = anomalies_near_actor_radii[section] or ((anomaly_radii[section] and anomaly_radii[section].max or max_radius or 3) + 6)
-	local radius_sqr = radius * radius
-	return radius_sqr
+local default_max_radius = 3
+function get_anomaly_behaviour_radius(section, shape_radius)
+	local base_radius = (anomaly_radii[section] and anomaly_radii[section].max) or math.max(shape_radius or 0, default_max_radius)
+	local radius = anomalies_near_actor_radii[section] or (base_radius + 6)
+	return radius * radius
 end
 
 -- Special behaviour is actor near an anomaly
@@ -2879,8 +2865,10 @@ bind_anomaly_field.anomaly_field_binder.update = function(self, delta)
 	if not self.object then return end
 
 	local actor = db.actor
-	if actor and actor:active_detector() then
-		local radius_sqr = self.radius_sqr or 0
+	local detector = actor and actor:active_detector()
+	-- The anomaly loop already notifies detector_anomaly unless the section is ignored
+	local loop_notifies = detector and detector:section() == "detector_anomaly" and not anomaly_detector_ignore[self.section]
+	if detector and not loop_notifies then		local radius_sqr = self.radius_sqr or 0
 		local distance_to_sqr = self.spawn_position:distance_to_sqr(actor:position())
 
 		if distance_to_sqr <= radius_sqr then
@@ -3239,7 +3227,6 @@ end
 function on_before_level_changing()
 	printf("saving previous_level")
 	alife_storage_manager.get_state().drx_da_previous_level = level.name()
-	UnregisterScriptCallback("save_state", save_level)
 end
 
 local function on_option_change()
