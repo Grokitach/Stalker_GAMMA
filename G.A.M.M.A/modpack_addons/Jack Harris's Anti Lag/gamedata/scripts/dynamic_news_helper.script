@@ -350,7 +350,22 @@ end
 
 function GetTimeString(TimeDiffHrs,AccuracyTier) -- convert the difference between current and event time into a proper string - INPUT: time difference (hours), Accuracy Tier (1 to 6) - OUTPUT: string
 	-- Preparing variables
-	if TimeDiffHrs <= 1 then return false end
+	if TimeDiffHrs < 0 then return false end
+	
+	-- Handle imminent events (< 2 hours) for accurate tiers instead of returning false
+	if TimeDiffHrs <= 1 then
+		if AccuracyTier >= 4 then
+			if TimeDiffHrs < 1 then
+				return strformat("%s %s %s",game.translate_string("st_dyn_news_within"),game.translate_string("st_dyn_news_number_1"),game.translate_string("st_dyn_news_hour"))
+			else
+				return strformat("%s %s %s",game.translate_string("st_dyn_news_in"),game.translate_string("st_dyn_news_number_1"),game.translate_string("st_dyn_news_hour"))
+			end
+		elseif AccuracyTier == 1 then
+			return strformat("%s %s",game.translate_string("st_dyn_news_very"),game.translate_string("st_dyn_news_soon"))
+		else
+			return false
+		end
+	end
 	
 	local TimeNext = game.get_game_time()
 	local Y, M, D, h, m, s, ms = 0, 0, 0, 0, 0, 0, 0
@@ -370,6 +385,11 @@ function GetTimeString(TimeDiffHrs,AccuracyTier) -- convert the difference betwe
 		if hrs > 12 then 
 			hrs = hrs - 12
 			dayPart = game.translate_string("st_dyn_news_day_part_pm")
+		elseif hrs == 0 then
+			hrs = 12
+			dayPart = game.translate_string("st_dyn_news_day_part_am")
+		elseif hrs == 12 then
+			dayPart = game.translate_string("st_dyn_news_day_part_pm")
 		else
 			dayPart = game.translate_string("st_dyn_news_day_part_am")
 		end
@@ -385,9 +405,10 @@ function GetTimeString(TimeDiffHrs,AccuracyTier) -- convert the difference betwe
 			if hrs_parts[i] >= 24 then hrs_parts[i] = math.floor(hrs_parts[i] - 24) -- if the hour exceeds 24, correct it.
 			elseif hrs_parts[i] < 0 then hrs_parts[i] = math.floor(hrs_parts[i] + 24) end -- if the hour is negative number, correct it.
 		end
-		if hrs_parts[1] <= GetTimeScope(game.get_game_time(),4) then return false end -- if the current hour is within the time range, return
-		if math.random(2) == 1 then hrs_L = hrs_parts[1] else hrs_L = hrs_parts[2] end
-		if math.random(2) == 1 then hrs_R = hrs_parts[4] else hrs_L = hrs_parts[5] end
+		if TimeDiffHrs >= 2 then
+			hrs_L = hrs_parts[2] -- hrs - 1
+			hrs_R = hrs_parts[4] -- hrs + 1
+		end
 		if hrs_R and hrs_L then
 			result = strformat("%s %s:00 %s %s:00",game.translate_string("st_dyn_news_between"),tostring(hrs_L),game.translate_string("st_dyn_news_and"),tostring(hrs_R))
 		end
@@ -410,15 +431,9 @@ function GetTimeString(TimeDiffHrs,AccuracyTier) -- convert the difference betwe
 			TimeStringNumber = game.translate_string("st_dyn_news_number_" .. tostring(m))
 			if m > 1 then s_p = game.translate_string("st_dyn_news_s_p") end
 		end
-		local l, str
-		l = math.random(3)
-		if l == 1 then str = game.translate_string("st_dyn_news_in")
-		elseif l == 2 then str = game.translate_string("st_dyn_news_within")
-		elseif l == 3 then str = strformat("%s %s",game.translate_string("st_dyn_news_in"),game.translate_string("st_dyn_news_about"))
-		end
-		if math.random(2) == 1 then endString = strformat(" %s %s",game.translate_string("st_dyn_news_or"),game.translate_string("st_dyn_news_so")) end
+		local str = game.translate_string("st_dyn_news_in")
 		if TimeStringNumber and TimeStringRange then
-			result = strformat("%s %s %s%s %s",str,TimeStringNumber,TimeStringRange,s_p,endString)
+			result = strformat("%s %s %s%s",str,TimeStringNumber,TimeStringRange,s_p)
 		end
 	
 	-- Average time accuracy (Tier 3), good time range (2 days), example: "this morning"
@@ -463,7 +478,6 @@ function GetTimeString(TimeDiffHrs,AccuracyTier) -- convert the difference betwe
 	else -- if we got no result, use the biggest time range
 		return GetTimeString(TimeDiffHrs, 4)
 	end
-
 end
 
 function GetTimePharseAsString() -- return a string represent the current time pharse
@@ -493,14 +507,29 @@ function IsDateCloseBy(EventDate,scope,count) -- return true if the event date i
 	end
 end
 
-function PickFaction(only_natural) -- pick a random faction
+local sensor_factions = {
+	["ecolog"] = true,
+	["csky"]   = true,
+	["dolg"]   = true,
+	["army"]   = true
+}
+
+function PickFaction(only_natural, filter_mode) -- pick a random faction (filter_mode: "sensor" | "rumor" | nil)
 	local tbl = {}
+	local act_comm = get_actor_true_community()
 	for key, value in pairs(faction_expansions.faction) do
-		if (only_natural == nil) or ((only_natural == true) and (not game_relations.is_factions_enemies(get_actor_true_community(),key))) or (only_natural ~= true) then
+		local is_valid_relation = (only_natural == nil) or ((only_natural == true) and (not game_relations.is_factions_enemies(act_comm,key))) or (only_natural ~= true)
+		local is_valid_mode = (filter_mode == nil)
+			or (filter_mode == "sensor" and sensor_factions[key])
+			or (filter_mode == "rumor" and not sensor_factions[key])
+		if is_valid_relation and is_valid_mode then
 			tbl[#tbl+1] = key
 		end
 	end
-	return tbl[math.random(#tbl)]
+	if (#tbl == 0) and (filter_mode == "sensor") then
+		tbl = { "ecolog", "csky" }
+	end
+	return (#tbl > 0) and tbl[math.random(#tbl)] or nil
 end
 
 function GetFaction(key1,key2)
