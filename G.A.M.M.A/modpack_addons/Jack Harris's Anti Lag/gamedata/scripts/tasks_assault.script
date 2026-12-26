@@ -74,6 +74,41 @@ local blacklisted_maps = { -- List of maps to skip in scans
 
 
 ---------------------------< Utility >---------------------------
+-- Only tasks that name a specific faction in the briefing opt in.
+local function squad_faction(task_id, squad)
+	if task_manager.task_ini:r_bool_ex(task_id, "keep_target_faction", false) then
+		return squad.player_id
+	end
+end
+
+-- Plural forms in st_dynamic_news.xml. Some factions use slang in variant 9.
+local faction_variant = { killer = 10, csky = 10, army = 10, stalker = 10 }
+
+local function assault_faction_name(task_id)
+	local var = db.actor and load_var(db.actor, task_id)
+	local faction = var and var.squad_faction
+	if not faction and var and var.squad_id then
+		local squad = alife_object(var.squad_id)
+		faction = squad and squad.player_id
+	end
+
+	if faction and factions_list[faction] then
+		local key = "st_dyn_news_comm_" .. faction .. "_" .. (faction_variant[faction] or 9)
+		local name = game.translate_string(key)
+		if name and name ~= key and name ~= "" then return name end
+	end
+	return game.translate_string("st_dyn_news_enemy_foces")
+end
+
+-- Both the NPC and the PDA task board format fetch_descr after on_job_descr.
+xr_effects.assault_faction_text = function(actor, npc, p)
+	dialogs._FETCH_TEXT = assault_faction_name(p[1])
+end
+
+task_functor.assault_faction_descr = function(task_id, field, descr)
+	return strformat(game.translate_string(descr), assault_faction_name(task_id))
+end
+
 function is_legit_mutant_squad(squad)
 	local section = squad and squad:section_name()
 	return squad and (not sfind(section,"tushkano")) and (not sfind(section,"rat")) and true or false
@@ -139,8 +174,13 @@ function evaluate_squads_smarts(task_id, var, squad, smart)
 			for i = 1, #cache_assault_func[task_id] do
 				local fac = cache_assault_func[task_id][i]
 				if (is_legit_mutant_squad(squad) and squad.player_id == fac) then
+					if var.squad_faction and squad.player_id ~= var.squad_faction then
+						-- This enemy still contests the terrain but cannot replace the target.
+						return false, true
+					end
 					-- updating data
 					var.squad_id = squad.id
+					var.squad_faction = var.squad_faction or squad_faction(task_id, squad)
 					var.unseen = nil
 					save_var( db.actor, task_id, var )
 					sim_offline_combat.task_squads[squad.id] = true
@@ -254,7 +294,7 @@ local cleanup_effects = {
 -- Targets a squad that is present now, or cancels the task since on_fail would cost goodwill
 local function repick_or_cancel(task_id, var)
 	cache_assault[task_id] = nil
-	if xr_conditions.validate_assault_task(db.actor, nil, var.pick_params) then
+	if xr_conditions.validate_assault_task(db.actor, nil, var.pick_params, var.squad_faction) then
 		xr_effects.setup_assault_task(db.actor, nil, {task_id})
 		return
 	end
@@ -352,6 +392,8 @@ task_status_functor.assault_task_status_functor = function (tsk,task_id)
 	-- Scan saved squad
 	local squad = squad_id and alife_object(squad_id)
 	if squad then
+		-- Recover the faction from the saved squad for tasks accepted before this change.
+		var.squad_faction = var.squad_faction or squad_faction(task_id, squad)
 		local pass_this = evaluate_squads_smarts(task_id, var, squad, smart)
 		if pass_this then
 			return
@@ -359,18 +401,20 @@ task_status_functor.assault_task_status_functor = function (tsk,task_id)
 	end
 
 	-- Scan all squads
+	local other_enemy_present = false
 	for id,v in pairs( SIMBOARD.squads ) do
 		local sq = alife_object(id)
 		if sq then
-			local pass_this = evaluate_squads_smarts(task_id, var, sq, smart)
+			local pass_this, other_enemy = evaluate_squads_smarts(task_id, var, sq, smart)
 			if pass_this then
 				return
 			end
+			other_enemy_present = other_enemy_present or other_enemy
 		end
 	end
 
-	-- If smart is controllable by factions, player dominate it
-	if (smart.faction_controlled) then
+	-- Finishing the assignment does not give the player control over a contested smart.
+	if smart.faction_controlled and not other_enemy_present then
 		local comm = character_community(db.actor):sub(7)
 		smart.faction = factions_list[comm] and comm or smart.faction
 	end
@@ -381,12 +425,12 @@ task_status_functor.assault_task_status_functor = function (tsk,task_id)
 		return
 	end
 
-	-- Assuming no squads means that target smart got cleared
+	-- No eligible target remains at this location.
 	tsk.stage = 1
 end
 
 ---------------------------< Precondition >---------------------------
-xr_conditions.validate_assault_task = function(actor, npc, p)
+xr_conditions.validate_assault_task = function(actor, npc, p, required_faction)
 	if not (p and #p >= 1) then
 		return false
 	end
@@ -453,6 +497,12 @@ xr_conditions.validate_assault_task = function(actor, npc, p)
 				--printf("/ %s | Faction [%s] is added to enemy_faction_list table", task_id, fac)
 			end
 		end
+	end
+
+	-- A re-pick may change the location, but it must still target the original faction.
+	if required_faction then
+		if not enemy_faction_list[required_faction] then return false end
+		enemy_faction_list = { [required_faction] = true }
 	end
 
 	if is_empty(enemy_faction_list) then
@@ -558,6 +608,7 @@ xr_effects.setup_assault_task = function(actor, npc, p)
 			local tbl = {
 				smart_id = smart_id,
 				squad_id = squad_id,
+				squad_faction = squad_faction(task_id, squad),
 				is_enemy = cache_assault[task_id].is_enemy,
 				scripted = cache_assault[task_id].scripted,
 			}
