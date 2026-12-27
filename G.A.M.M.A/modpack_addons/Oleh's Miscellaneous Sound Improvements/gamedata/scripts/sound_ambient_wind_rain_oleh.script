@@ -40,7 +40,7 @@ function is_indoor()
 	return false
 end
 
-if sar_snd_replacer then
+if sar_main then
 	function is_indoor()
 		if sar_main.current_score > 0.4 then
 			return true
@@ -53,7 +53,7 @@ end
 function sound_ambient.update_rain_helm_sound(underground, indoor, rain_factor, rain_volume)
 
 	if not underground and rain_factor > 0 then
-		local vol = sar_snd_replacer and rain_factor or rain_volume
+		local vol = sar_main and rain_factor or rain_volume
 
 		if indoor then
 			vol_low = clamp(vol_low - step,0,1)
@@ -212,11 +212,11 @@ local function update_settings()
 		volume_thunder			= ui_mcm.get("oleh_sounds/environment/volume_thunder") or 1
 		volume_emission 		= ui_mcm.get("oleh_sounds/environment/volume_emission") or 1
 	end
-
 end
 
-local next_update = 0
-local next_debug_log = 0
+local indoor_update_tg = 0
+local weather_update_tg = 0
+local debug_log_tg = 0
 
 local rain_factor = 0
 local rain_volume = 0
@@ -235,7 +235,44 @@ underground_levels = {
 	["l13u_warlab"] = true,
 	["labx8"] = true,
 }
+
+function sound_ambient.actor_on_update()
+	local tg = time_global()
+
+	if tg > weather_update_tg + 999 then
+		weather_update_tg = tg
+
+		-- truncation to avoid sample switching
+		rain_factor = math.floor(level.rain_factor() * 100) / 100
+		wind_velocity = weather.get_value_numric("wind_velocity") or 0
+	end
+
+	if tg > indoor_update_tg + 249 then
+		indoor_update_tg = tg
+
+		rain_volume = level.get_rain_volume()
+		indoor = is_indoor()
+	end
+
+	sound_ambient.update_wind(underground, indoor, wind_velocity)
+	sound_ambient.update_rain_helm_sound(underground, indoor, rain_factor, rain_volume)
+
+	if debug_logging and tg > debug_log_tg then
+		printf("[sound_ambient] underground: %s, indoor: %s",
+			underground, indoor)
+		printf("[sound_ambient] Wind | velocity: %s, outdoor: %s/%s/%s, indoor: %s/%s/%s",
+			wind_velocity, wnd_vol_low, wnd_vol_med, wnd_vol_big, wnd_vol_int_low, wnd_vol_int_med, wnd_vol_int_big)
+		printf("[sound_ambient] Rain | factor: %s, volume: %s, hemi: %s, outdoor: %s/%s/%s, indoor: %s",
+			rain_factor, rain_volume, rain_hemi, vol_low, vol_med, vol_big, vol_int)
+		debug_log_tg = tg + 9999
+	end
+end
+
 function actor_on_first_update()
+	rain_factor = math.floor(level.rain_factor() * 100) / 100
+	rain_volume = level.get_rain_volume()
+	wind_velocity = weather.get_value_numric("wind_velocity") or 0
+	indoor = is_indoor()
 	underground = underground_levels[level.name()] or false
 
 	xr_sound.play_sound_looped(AC_ID, low)
@@ -257,31 +294,6 @@ function actor_on_first_update()
 	xr_sound.set_volume_sound_looped(AC_ID, wnd_big, 0)
 	xr_sound.set_volume_sound_looped(AC_ID, wnd_int_low, 0)
 	xr_sound.set_volume_sound_looped(AC_ID, wnd_int_big, 0)
-end
-
-function sound_ambient.actor_on_update()
-	local tg = time_global()
-	if tg > next_update + 249 then
-		next_update = tg
-
-		rain_factor = level.rain_factor()
-		rain_volume = level.get_rain_volume()
-		wind_velocity = weather.get_value_numric("wind_velocity") or 0
-		indoor = is_indoor()
-	end
-
-	sound_ambient.update_wind(underground, indoor, wind_velocity)
-	sound_ambient.update_rain_helm_sound(underground, indoor, rain_factor, rain_volume)
-
-	if debug_logging and tg > next_debug_log then
-		printf("[sound_ambient] underground: %s, indoor: %s",
-			underground, indoor)
-		printf("[sound_ambient] Wind | velocity: %s, outdoor: %s/%s/%s, indoor: %s/%s/%s",
-			wind_velocity, wnd_vol_low, wnd_vol_med, wnd_vol_big, wnd_vol_int_low, wnd_vol_int_med, wnd_vol_int_big)
-		printf("[sound_ambient] Rain | factor: %s, volume: %s, outdoor: %s/%s/%s, indoor: %s",
-			rain_factor, rain_volume, vol_low, vol_med, vol_big, vol_int)
-		next_debug_log = tg + 20000
-	end
 end
 
 function on_game_start()
