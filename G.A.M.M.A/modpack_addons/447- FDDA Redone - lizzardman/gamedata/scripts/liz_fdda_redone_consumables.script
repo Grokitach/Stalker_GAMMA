@@ -183,7 +183,7 @@ function perform_item_use(obj)
     end
 
 
-    local obj_id = obj:id()
+    local obj_id, obj_sec = obj:id(), obj:section()
 
     if items_in_use[obj_id] then return end
 
@@ -191,7 +191,6 @@ function perform_item_use(obj)
 
     --create action for item use
     local animation_action = get_template_action_play_animation_fdda_config(obj:section())
-    animation_action.item = obj
     animation_action.on_enter = function (self)
         alife_create_item("items_anm_dummy", db.actor)
     end
@@ -204,8 +203,10 @@ function perform_item_use(obj)
         -- consume item
         if not self.is_consumed and (time > self.tm or time > self.duration) then
             self.is_consumed = true
-            items_in_use[self.item:id()] = nil --remove from hidden items list
-            db.actor:eat(self.item)
+            items_in_use[obj_id] = nil --remove from hidden items list
+            -- the item can be gone by now, and touching a deleted object silently kills all of the player's scripts
+            local item = level.object_by_id(obj_id)
+            if item and item:section() == obj_sec then db.actor:eat(item) end
             db.actor:eat(db.actor:object("items_anm_dummy"))
             if not mcm_allow_skip_abuse then
                 self.can_skip = false
@@ -215,7 +216,7 @@ function perform_item_use(obj)
     animation_action.on_skip = function (self)
         if not self.is_consumed then
             --- if item was not consumed it means that we interrupted item usage
-            items_in_use[self.item:id()] = nil
+            items_in_use[obj_id] = nil
             db.actor:eat(db.actor:object("items_anm_dummy"))
         end
     end
