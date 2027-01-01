@@ -41,6 +41,29 @@ local difficulty_multiplier = {
 	[4]  = 1.2,
 }
 
+local default_game_num = 2
+gameplay = {}
+game_num = default_game_num
+
+local function sync_game_num()
+	local state = alife_storage_manager and alife_storage_manager.get_state and alife_storage_manager.get_state()
+	if state then
+		if type(state.diff_game) ~= "table" then -- for old saves
+			state.diff_game = { ["type"] = difficulty_multiplier[game_num] and game_num or default_game_num }
+		end
+		gameplay = state.diff_game
+	elseif type(gameplay) ~= "table" then
+		gameplay = {}
+	end
+	local diff_type = gameplay["type"]
+	if difficulty_multiplier[diff_type] then
+		game_num = diff_type
+	elseif diff_type ~= nil or not difficulty_multiplier[game_num] then
+		game_num = default_game_num
+	end
+	return difficulty_multiplier[game_num]
+end
+
 -- Lists of engine pointers
 local SCANNED_SLOTS = {
 	[1] = true,         --knife
@@ -298,7 +321,7 @@ function get_adb_constants(st)
 		defense = "burn_protection"
 	end
 
-	if st == hit.light_burn or st == "Burn" then
+	if st == hit.light_burn or st == "LightBurn" then
 		hit_type = HitTypeID["LightBurn"]
 		immunity = "burn_immunity"
 		protection = "Burn"
@@ -640,7 +663,7 @@ function get_outfit_value(obj, sec, name, def)
 		if (c_outfit) then
 			if protection == "FireWound" then
 				armor_protection = math_ceil(c_outfit:GetBoneArmor( BoneID["bip01_spine"] ) * adjuster * 100) or 0
-			else
+			elseif cond and cond > 0 then
 				armor_protection = math_ceil(c_outfit:GetDefHitTypeProtection( hit_type ) * adjuster * 100 * 1 / cond) or 0
 			end
 			return armor_protection
@@ -656,7 +679,7 @@ function get_outfit_value(obj, sec, name, def)
 		if (c_helmet) then
 			if protection == "FireWound" then
 				helmet_protection = math_ceil(c_helmet:GetBoneArmor( BoneID["bip01_head"] ) * adjuster * 100) or 0
-			else
+			elseif cond and cond > 0 then
 				helmet_protection = math_ceil(c_helmet:GetDefHitTypeProtection( hit_type ) * adjuster * 100 * 1 / cond) or 0
 			end
 			return helmet_protection
@@ -697,8 +720,10 @@ local flags = { ret_value = true }
 
 function PBA_a_obd(whoID, flags)
 	--trace('Firing PBA >> actor_on_before_death')
-	flags.ret_value = false
+	flags = flags or { ret_value = true }
+	flags.ret_value = true
 	perk_based_artefacts.process_artefacts(perk_based_artefacts.artefact_on_before_death_functions, whoID, flags)
+	return flags.ret_value
 end
 
 function get_outfit_durability_upgrades_increase(obj)
@@ -742,7 +767,7 @@ function shit_booster(shit, bone_id, k_ap)
 	end
 
 	-- Redirect consecutive headshots to Torso or Arms
-	if previous_hitbox and hitboxes[previous_hitbox] == "head" then
+	if previous_hitbox and hitboxes[previous_hitbox] == "head" and hitboxes[bone_id] == "head" and (shit.type == hit.fire_wound or shit.type == hit.wound) then
 		rand = math.random(1,100)
 		if rand <= 50 then
 			bone_id = 12
@@ -760,12 +785,17 @@ function shit_booster(shit, bone_id, k_ap)
 	end
 
 	if shit.type == hit.telepatic then
-		game_num = gameplay["type"] or game_num
-		damage = shit.power * ( 1 - player_protection ) * difficulty_multiplier[game_num] * 0.90
-		local m_data = alife_storage_manager.get_state()
-		arszi_psy.save_state(m_data)
-		local psy_table = m_data.psy_table
-		psy_table.actor_psy_health = psy_table.actor_psy_health - damage
+		damage = shit.power * ( 1 - player_protection ) * sync_game_num() * 0.90
+		if arszi_psy and arszi_psy.save_state then
+			local m_data = alife_storage_manager and alife_storage_manager.get_state and alife_storage_manager.get_state()
+			if m_data then
+				arszi_psy.save_state(m_data)
+				local psy_table = m_data.psy_table
+				if psy_table then
+					psy_table.actor_psy_health = (psy_table.actor_psy_health or 1) - damage
+				end
+			end
+		end
 		return
 	end
 
@@ -824,17 +854,26 @@ function shit_booster(shit, bone_id, k_ap)
 		end
 	end
 
+	shit.power = 0
+
+	if damage <= 0 then
+		return
+	end
+
+	-- etapomom: run on_before_death, make the seraphim work with ironman. maybe the only cool thing about making damage this inflexible
+	if (actor.health - damage) <= 0 then
+		local obd_flags = { ret_value = true }
+		PBA_a_obd(actor, obd_flags)
+		if obd_flags.ret_value == false then
+			damage = 0
+			return
+		end
+	end
+
 	if zzz_player_injuries and zzz_player_injuries_mcm then
 		if damage and damage > 0.0293 and zzz_player_injuries.recieved_damage then
 			zzz_player_injuries.recieved_damage(damage, bone_id)
 		end
-	end
-
-	shit.power = 0
-
-	-- etapomom: run on_before_death, make the seraphim work with ironman. maybe the only cool thing about making damage this inflexible
-	if (actor.health - damage) <= 0 then
-		PBA_a_obd(actor, flags)
 	end
 
 	actor:set_health_ex(actor.health - damage)
@@ -910,6 +949,7 @@ local delay = 85
 local delay_mine = 10
 
 function elemental_damage(draftman_sec, shit, bone_id, flags)
+	draftman_sec = draftman_sec or ""
 	tg = time_global()
 	if string.find(draftman_sec,"field") then
 		if trigger_field == 0 then
@@ -1003,8 +1043,7 @@ function actor_on_before_hit(shit,bone_id, flags)
 		end
 
 		if (rad_trigger == 1 and tg > rad_grace_delay and tg < rad_grace_cancel) then
-			game_num = gameplay["type"] or game_num
-			shit.power = shit.power * difficulty_multiplier[game_num]
+			shit.power = shit.power * sync_game_num()
 			return
 		else
 			shit.power = 0
@@ -1049,16 +1088,8 @@ function actor_on_before_hit(shit,bone_id, flags)
 
 	-- Reduce hit power based on difficulty
 
-		gameplay = alife_storage_manager.get_state().diff_game
-		if not (type(gameplay) == "table") then -- for old saves
-			alife_storage_manager.get_state().diff_game = {}
-			alife_storage_manager.get_state().diff_game["type"] = game_num
-			gameplay = alife_storage_manager.get_state().diff_game
-		end
-		game_num = gameplay["type"] or game_num
-
-			--printf(game_num)
-		shit.power = shit.power * difficulty_multiplier[game_num]
+		--printf(game_num)
+		shit.power = shit.power * sync_game_num()
 
 	-- Reduce shotguns damage and get ammo AP power
 		if (shit.type == hit.fire_wound) then
@@ -1122,40 +1153,34 @@ function actor_on_before_hit(shit,bone_id, flags)
 		end
 
 		if shit.type == hit.light_burn then
-			elemental_damage(shit.draftsman:section(), shit, bone_id, flags)
+			elemental_damage(shit.draftsman and shit.draftsman:section() or "", shit, bone_id, flags)
 			flags.ret_value = false
 		end
 
 		if shit.type == hit.burn then
-			elemental_damage(shit.draftsman:section(), shit, bone_id, flags)
+			elemental_damage(shit.draftsman and shit.draftsman:section() or "", shit, bone_id, flags)
 			flags.ret_value = false
 		end
 
 		if shit.type == hit.shock then
-			elemental_damage(shit.draftsman:section(), shit, bone_id, flags)
+			elemental_damage(shit.draftsman and shit.draftsman:section() or "", shit, bone_id, flags)
 			flags.ret_value = false
 		end
 
 		if shit.type == hit.chemical_burn then
-			elemental_damage(shit.draftsman:section(), shit, bone_id, flags)
+			elemental_damage(shit.draftsman and shit.draftsman:section() or "", shit, bone_id, flags)
 			flags.ret_value = false
 		end
 
 		if shit.type == hit.telepatic then
-			 psi_damage(shit.draftsman:section(), shit, bone_id, flags)
+			 psi_damage(shit.draftsman and shit.draftsman:section() or "", shit, bone_id, flags)
 			 flags.ret_value = false
 		end
 	end
 end
 
 function actor_on_first_update()
-	gameplay = alife_storage_manager.get_state().diff_game
-	if not (type(gameplay) == "table") then -- for old saves
-		alife_storage_manager.get_state().diff_game = {}
-		alife_storage_manager.get_state().diff_game["type"] = game_num
-		gameplay = alife_storage_manager.get_state().diff_game
-	end
-	game_num = gameplay["type"] or game_num
+	sync_game_num()
 end
 
 climbing = 0
