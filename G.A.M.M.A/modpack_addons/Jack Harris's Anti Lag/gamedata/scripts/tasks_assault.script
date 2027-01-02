@@ -125,30 +125,47 @@ function evaluate_smarts_squads(task_id, tbl, smart, squad_def, faction_def)
 	end
 end
 
-function evaluate_squads_smarts(task_id, var, squad, smart)
-	if squad and simulation_objects.is_on_the_same_level(squad, smart) then
+function evaluate_squads_smarts(task_id, var, squad, smart, check_dist)
+	if not (squad and squad:npc_count() > 0) then
+		return false
+	end
+
+	-- Keep tracking our already-assigned target squad until it is dead, even if it wanders off
+	if (var.squad_id and squad.id == var.squad_id) then
+		if var.unseen then
+			var.unseen = nil
+			save_var(db.actor, task_id, var)
+		end
+		sim_offline_combat.task_squads[squad.id] = true
+		squad.stay_time = game.get_game_time()
+		squad.force_online = true
+		return true
+	end
+
+	if simulation_objects.is_on_the_same_level(squad, smart) then
 		if not squad.first_update then
-			--printf("~ %s | not all squads are loaded yet!", task_id)
 			return true
+		end
+
+		if check_dist and (smart.position:distance_to_sqr(squad.position) > 2500) then
+			return false
 		end
 
 		if (var.scripted or (not squad:get_script_target()))
 		and (squad.current_target_id and squad.current_target_id == smart.id and squad.current_action == 1)
 		then
-			--printf("- %s | squad (%s) [%s] is targeting smart (%s)", task_id, squad.id, squad.player_id, smart.id)
 			for i = 1, #cache_assault_func[task_id] do
 				local fac = cache_assault_func[task_id][i]
 				if (is_legit_mutant_squad(squad) and squad.player_id == fac) then
 					-- updating data
 					var.squad_id = squad.id
 					var.unseen = nil
-					save_var( db.actor, task_id, var )
+					save_var(db.actor, task_id, var)
 					sim_offline_combat.task_squads[squad.id] = true
 
 					-- reset gametime so they don't leave
 					squad.stay_time = game.get_game_time()
 					squad.force_online = true
-					--printf("- %s | squad (%s) [%s] is saved", task_id, squad.id, squad.player_id)
 					return true
 				end
 			end
@@ -156,6 +173,7 @@ function evaluate_squads_smarts(task_id, var, squad, smart)
 	end
 	return false
 end
+
 
 function postpone_for_next_frame(task_id, squad_id)
 	local is_hostage_task = (task_manager.task_ini:r_string_ex(task_id, "status_functor") == "hostage_task") and true or false
@@ -344,13 +362,8 @@ task_status_functor.assault_task_status_functor = function (tsk,task_id)
 	end
 	tsk.__check_smart_time = tg + 3000
 
-	-- cleaning data for re-assign next
-	local squad_id = var.squad_id
-	var.squad_id = nil
-	save_var(db.actor, task_id, var)
-
 	-- Scan saved squad
-	local squad = squad_id and alife_object(squad_id)
+	local squad = var.squad_id and alife_object(var.squad_id)
 	if squad then
 		local pass_this = evaluate_squads_smarts(task_id, var, squad, smart)
 		if pass_this then
@@ -358,11 +371,15 @@ task_status_functor.assault_task_status_functor = function (tsk,task_id)
 		end
 	end
 
+	-- cleaning data for re-assign next
+	var.squad_id = nil
+	save_var(db.actor, task_id, var)
+
 	-- Scan all squads
 	for id,v in pairs( SIMBOARD.squads ) do
 		local sq = alife_object(id)
 		if sq then
-			local pass_this = evaluate_squads_smarts(task_id, var, sq, smart)
+			local pass_this = evaluate_squads_smarts(task_id, var, sq, smart, true)
 			if pass_this then
 				return
 			end
