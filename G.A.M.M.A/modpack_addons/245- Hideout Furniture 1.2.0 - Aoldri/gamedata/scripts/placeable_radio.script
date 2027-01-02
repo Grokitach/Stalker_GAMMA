@@ -1,9 +1,8 @@
-
 --[[
 	Tronex
 	Last edit: 2018/5/22
 	PDA radio/music player
-	
+
 	==============================================================================================
 	Codes/comments with ( --< can be expanded for more channels >-- ) tag can be edited to add more radio channels
 	Creating new radio channel require editing the other XML and DDS files as well.
@@ -18,8 +17,7 @@
 -- Controls
 ------------------------------------------------------------
 -- Files links & controls
-local ini_radio    		 = ini_file("plugins\\radio_zone_fm.ltx")		-- File control: reading the ltx file that controls the hotkeys
-local num_of_ch          = 0									--< can be expanded for more channels >--- Number of Radio channels 
+local num_of_ch          = 0									--< can be expanded for more channels >--- Number of Radio channels
 local num_of_noise       = 8									-- File control: number of files with name (white_noise_heavy_horror_)
 local num_of_mixdown     = 4									-- File control: number of files with name (radio_mixdown)
 local path_radio_ch      = {} 									-- File control: the path to channel x tracks
@@ -28,25 +26,25 @@ local radio_ch_names = {}
 local radio_frequencies = {}
 
 local ini_channels = ini_file_ex("plugins\\placeable_radio\\base.ltx")
-local i = 1
-for _, section in pairs(ini_channels:get_sections()) do
-    path_radio_ch[i] = ini_channels:r_string_ex(section, "program")
-	path_radio_session[i] = ini_channels:r_string_ex(section, "intermission")
-	radio_ch_names[i] = ini_channels:r_string_ex(section, "name")
-	radio_frequencies[i] = ini_channels:r_string_ex(section, "frequency")
-	
-	num_of_ch = num_of_ch + 1
-	i = i + 1
+do
+	local i = 1
+	for _, section in pairs(ini_channels:get_sections()) do
+		path_radio_ch[i] = ini_channels:r_string_ex(section, "program")
+		path_radio_session[i] = ini_channels:r_string_ex(section, "intermission")
+		radio_ch_names[i] = ini_channels:r_string_ex(section, "name")
+		radio_frequencies[i] = ini_channels:r_string_ex(section, "frequency")
+
+		num_of_ch = num_of_ch + 1
+		i = i + 1
+	end
 end
 
 local fileList, count, file									-- Variables for file reading
 
-
 -- Volume controls
-local radio_vol = 0.5										-- In-game control: Radio volume - first value
 local vol_max   = 0.98										-- In-game control: Max volume value (1.1 - anything beyond 1.0 has no additional effect)
-local vol_min   = 0.12										-- In-game control: Min volume value (0.1 - still hearable)
-local vol_step  = 0.2										-- In-game control: Volume change per click
+local vol_min   = 0.18										-- In-game control: Min volume value (0.1 - still hearable)
+local vol_step  = 0.1										-- In-game control: Volume change per click
 local psi_vol   = 0											-- This value get subtracted from the main volume value, it become >0 on emissions to reduce the total radio volume
 
 -- Others
@@ -57,7 +55,7 @@ local psi_time        = time_global() or 0						-- period between radio volume s
 local indoor_lvls     = {}										-- Table: contains names of underground levels
 local gini            = game_ini()
 local levels          = utils_data.collect_section(gini,"level_maps_single")
-for i=1,#levels do
+for i = 1,#levels do
 	wthr = gini:r_string_ex(levels[i],"weathers")
 	if (wthr == "indoor") then
 		indoor_lvls[levels[i]] = true
@@ -73,26 +71,33 @@ function update_settings()
 	opt.display_names          = ui_options.get("sound/radio/display_tracks")
 end
 
+-- Persistence helper
+local function get_radio_data(id)
+	local m_data = alife_storage_manager.get_state()
+	m_data.hf_radios = m_data.hf_radios or {}
+	local key = tostring(id)
+	m_data.hf_radios[key] = m_data.hf_radios[key] or {}
+	return m_data.hf_radios[key]
+end
+
 ------------------------------------------------------------
 -- Binder
 ------------------------------------------------------------
 function init(obj)
-    obj:bind_object(placeable_radio_binder(obj))
+	obj:bind_object(placeable_radio_wrapper(obj).binder)
 end
 --------------------------------------------------------------------------------
--- Class "placeable_radio_binder"
+-- Class "placeable_radio_wrapper"
 --------------------------------------------------------------------------------
-class "placeable_radio_binder" (object_binder)
+class "placeable_radio_wrapper" (bind_hf_base.hf_binder_wrapper)
 -- Class constructor
-function placeable_radio_binder:__init(obj) super(obj)
+function placeable_radio_wrapper:__init(obj) super(obj)
 	-- Radio
 	self.radio_ch    = {}										-- Multi-dimensional table: Radio channels, every channel has its tracks
-	self.radio_ch_out = {}										-- Similar, used for outer radios
 	self.radio_index = {}										-- Multi-dimensional table: Radio channels indexes, every channel index has its track indexes
 	self.radio_now   = {}										-- Table: to determine the current track for each channel
 	for x = 1, num_of_ch do										-- Reading the files for radio channels
 		self.radio_ch[x] = {}
-		self.radio_ch_out[x] = {}
 		self.radio_index[x] = {}
 		self.radio_now[x] = 1
 		fileList = getFS():file_list_open("$game_sounds$", path_radio_ch[x], bit_or(FS.FS_ListFiles, FS.FS_RootOnly))		-- Reading the file list in channel x
@@ -101,28 +106,25 @@ function placeable_radio_binder:__init(obj) super(obj)
 			for i = 1, count do
 				file = fileList:GetAt(i - 1):sub(1, -5)								-- Get red off the extension
 				self.radio_ch[x][i] = sound_object(path_radio_ch[x] .. file)				-- Creating sound objects, every track in every channel
-				self.radio_ch_out[x][i] = sound_object(path_radio_ch[x] .. file)
 				self.radio_index[x][i] = i												-- Creating track index
 			end
 		else																		-- if no files found
 			self.radio_ch[x][1] = sound_object("radio\\no_sound")							-- assign no sound, a small hack to prevent the game from crashing
-			self.radio_ch_out[x][1] = sound_object("radio\\no_sound")
 			self.radio_index[x][1] = 1
 		end
 	end
-	self.radio_state         = false							-- Radio on/off state (off = false, on = true)
-	self.radio_selected      = 0								-- Selected Radio channel (0 means nothing is selected)
-	self.radio_hotkey_switch = false							-- Safety switch for (Play/Stop Radio) Hotkey
+	local saved              = get_radio_data(obj:id())
+	self.radio_state         = saved.state or false				-- Radio on/off state (off = false, on = true)
+	self.radio_selected      = saved.channel or 1				-- Selected Radio channel (0 means nothing is selected)
+	self.radio_vol           = saved.vol or 0.5
 
 
 	-- Radio sessions
 	self.radio_session      = {}								-- Multi-dimensional table: Radio channels commercial sessions, every channel has its sessions
-	self.radio_session_out  = {}								-- Similar, used for outer radios
 	self.radio_session_now  = {}								-- Current session per channel
 	self.radio_session_lock = {}								-- Boolean table: used to make sure that only 1 session is being played between tracks
 	for x = 1, num_of_ch do										-- assign sound files for sessions
 		self.radio_session[x] = {}
-		self.radio_session_out[x] = {}
 		self.radio_session_now[x] = 1
 		self.radio_session_lock[x] = false
 		fileList = getFS():file_list_open("$game_sounds$", path_radio_session[x], bit_or(FS.FS_ListFiles, FS.FS_RootOnly))	-- Reading the file list in channel x sessions
@@ -131,11 +133,9 @@ function placeable_radio_binder:__init(obj) super(obj)
 			for i = 1, count do
 				file = fileList:GetAt(i - 1):sub(1, -5)
 				self.radio_session[x][i] = sound_object(path_radio_session[x] .. file)
-				self.radio_session_out[x][i] = sound_object(path_radio_session[x] .. file)
 			end
 		else
 			self.radio_session[x][1] = sound_object("radio\\no_sound")
-			self.radio_session_out[x][1] = sound_object("radio\\no_sound")
 		end
 	end
 	-- Sound effects
@@ -159,10 +159,10 @@ function placeable_radio_binder:__init(obj) super(obj)
 
 	self.object:set_tip_text(game.translate_string("st_interact"))
 end
+
 -- Class update
-function placeable_radio_binder:update(delta)
-    object_binder.update(self, delta)
-	self.object:set_callback(callback.use_object, placeable_radio_binder.use_callback, self)
+function placeable_radio_wrapper:update(delta)
+	-- self.object:set_callback(callback.use_object, placeable_radio_wrapper.use_callback, self)
 
 	if not self.init then
 		local phys = self.object:get_physics_shell()
@@ -186,36 +186,38 @@ function placeable_radio_binder:update(delta)
 	-- change obj:condition()
 
 
-	if (not safety_lock) then
+	if (not safety_lock) and (not self:is_snd_playing()) then
 		-- Radio part
-		if (not self:is_snd_playing()) then
-			for i=1,num_of_ch do
-				if (not self.radio_ch[i][self.radio_now[i]]:playing()) and (not self.radio_session[i][self.radio_session_now[i]]:playing()) then	 	-- if no track and no session is playing in channel (i)
-					if (math.random(3) == 1) and (not self.radio_session_lock[i]) then		-- chance of playing a session between tracks (%30)
-						self.radio_session_now[i] = math.random(#self.radio_session[i])	-- pick a session from channel i
-						self.radio_session[i][self.radio_session_now[i]]:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)	-- play it
-						self.radio_session_lock[i] = true
-					else	-- if no session is picked, go for radio tracks
-						self.radio_now[i] = self:radio_pick (self.radio_index[i], #self.radio_ch[i])	-- pick a track from channel i
-						self.radio_ch[i][self.radio_now[i]]:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)	-- play it
-						self.radio_session_lock[i] = false
-					end
+		for i = 1,num_of_ch do
+			if (not self.radio_ch[i][self.radio_now[i]]:playing()) and (not self.radio_session[i][self.radio_session_now[i]]:playing()) then	 	-- if no track and no session is playing in channel (i)
+				if (math.random(3) == 1) and (not self.radio_session_lock[i]) then		-- chance of playing a session between tracks (%30)
+					self.radio_session_now[i] = math.random(#self.radio_session[i])	-- pick a session from channel i
+					self.radio_session[i][self.radio_session_now[i]]:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)	-- play it
+					self.radio_session_lock[i] = true
+				else	-- if no session is picked, go for radio tracks
+					self.radio_now[i] = self:radio_pick (self.radio_index[i], #self.radio_ch[i])	-- pick a track from channel i
+					self.radio_ch[i][self.radio_now[i]]:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)	-- play it
+					self.radio_session_lock[i] = false
 				end
-				
-				if self.radio_state and (self.radio_selected == i) then												
-					self.radio_ch[i][self.radio_now[i]].volume = radio_vol - psi_vol
-					self.radio_session[i][self.radio_session_now[i]].volume = radio_vol - psi_vol
-				else
-					self.radio_ch[i][self.radio_now[i]].volume = 0
-					self.radio_session[i][self.radio_session_now[i]].volume = 0
-				end
+			end
+
+			if self.radio_state and (self.radio_selected == i) then
+				self.radio_ch[i][self.radio_now[i]].volume = self.radio_vol - psi_vol
+				self.radio_session[i][self.radio_session_now[i]].volume = self.radio_vol - psi_vol
+			else
+				self.radio_ch[i][self.radio_now[i]].volume = 0
+				self.radio_session[i][self.radio_session_now[i]].volume = 0
 			end
 		end
 	end
 
+	if not self.radio_state then
+		return
+	end
+
 	-- Emission part
 	if opt.emission_noise then
-		if  xr_conditions.surge_started() or psi_storm_manager.is_started() then 
+		if  xr_conditions.surge_started() or psi_storm_manager.is_started() then
 			if not psi_start_lock then 	-- lock to make sure this condition happen once per emission
 				psi_start_lock = true
 				self.snd_white_noise_heavy_start:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
@@ -226,10 +228,10 @@ function placeable_radio_binder:update(delta)
 			end
 			if (math.floor(psi_time + 1500) < time_global()) then
 				psi_time = time_global()
-				psi_vol = math.random(2,8)/10
+				psi_vol = math.random(2,8) / 10
 			end
 		elseif psi_start_lock then
-			if (xr_conditions.surge_complete() or psi_storm_manager.is_finished()) and (not self.snd_white_noise_heavy_horror[white_noise_now]:playing()) and (not self.snd_white_noise_heavy_start:playing()) and (not self.snd_white_noise_heavy_end:playing()) then -- if emission ended AND start/end sound are not playing AND emission lock is on 
+			if (xr_conditions.surge_complete() or psi_storm_manager.is_finished()) and (not self.snd_white_noise_heavy_horror[white_noise_now]:playing()) and (not self.snd_white_noise_heavy_start:playing()) and (not self.snd_white_noise_heavy_end:playing()) then -- if emission ended AND start/end sound are not playing AND emission lock is on
 				self.snd_white_noise_heavy_end:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
 				psi_start_lock = false
 				psi_vol = 0
@@ -251,73 +253,70 @@ function placeable_radio_binder:update(delta)
 			end
 			if (math.floor(psi_time + 1500) < time_global()) then
 				psi_time = time_global()
-				psi_vol = math.random(5,8)/10
+				psi_vol = math.random(5,8) / 10
 			end
 		else
 			psi_vol = 0
 		end
 	end
 
-	if self.radio_state then 
-		self.snd_white_noise_heavy_horror[white_noise_now].volume = radio_vol
-		self.snd_white_noise_heavy_start.volume = radio_vol
-		self.snd_white_noise_heavy_end.volume = radio_vol
-		self.snd_white_noise_heavy.volume = radio_vol
+	self.snd_white_noise_heavy_horror[white_noise_now].volume = self.radio_vol
+	self.snd_white_noise_heavy_start.volume = self.radio_vol
+	self.snd_white_noise_heavy_end.volume = self.radio_vol
+	self.snd_white_noise_heavy.volume = self.radio_vol
+end
+
+function placeable_radio_wrapper:use_callback()
+	hide_hud_inventory()
+	start_radio_dialog(self.object:id())
+end
+
+function placeable_radio_wrapper:use_callback_simple()
+	if self.radio_state then
+		self:action_radio_stop()
 	else
-		self.snd_white_noise_heavy_horror[white_noise_now].volume = 0
-		self.snd_white_noise_heavy_start.volume = 0
-		self.snd_white_noise_heavy_end.volume = 0
-		self.snd_white_noise_heavy.volume = 0
+		self:action_radio_start()
 	end
 end
 
--- Reload object
-function placeable_radio_binder:reload(section)
-    object_binder.reload(self, section)
-end
--- Reinitialize object
-function placeable_radio_binder:reinit()
-    object_binder.reinit(self)
-end
--- Net spawn
-function placeable_radio_binder:net_spawn(se_abstract)
-    if not(object_binder.net_spawn(self, se_abstract)) then
-        return false
-    end
-    return true
-end
--- Net destroy
-function placeable_radio_binder:net_destroy()
-	object_binder.net_destroy(self)
-end
--- Standart function for save
-function placeable_radio_binder:net_save_relevant()
-	return true
-end
--- Saving container
-function placeable_radio_binder:save(stpk)
-	object_binder.save(self, stpk)
-end
--- Loading container
-function placeable_radio_binder:load(stpk)
-	object_binder.load(self, stpk)
-end
-function placeable_radio_binder:use_callback(obj, who)
-    hide_hud_inventory()
-	start_radio_dialog(obj:id())
+function placeable_radio_wrapper:net_destroy()
+	self.snd_white_noise_light:stop()
+	self.snd_white_noise_heavy:stop()
+	self.snd_white_noise_heavy_start:stop()
+	self.snd_white_noise_heavy_end:stop()
+	self.snd_radio_on:stop()
+	self.snd_radio_off:stop()
+	for i = 1, num_of_mixdown do
+		self.snd_radio_mixdown[i]:stop()
+	end
+	for i = 1, num_of_noise do
+		self.snd_white_noise_heavy_horror[i]:stop()
+	end
+	for x = 1, num_of_ch do
+		if self.radio_ch[x] and self.radio_now[x] and self.radio_ch[x][self.radio_now[x]] then
+			self.radio_ch[x][self.radio_now[x]]:stop()
+		end
+		if self.radio_session[x] and self.radio_session_now[x] and self.radio_session[x][self.radio_session_now[x]] then
+			self.radio_session[x][self.radio_session_now[x]]:stop()
+		end
+	end
+	bind_hf_base.hf_binder_wrapper.net_destroy(self)
 end
 
 ------------------------------------------------------------
 -- Functionality
 ------------------------------------------------------------
-function placeable_radio_binder:action_radio_ch(n) -- Rule: Switch to Channel (n)
-	if self.radio_state and (not safety_lock) and (not self:is_snd_playing()) and (self.radio_selected ~= n) then
+function placeable_radio_wrapper:action_radio_ch(n) -- Rule: Switch to Channel (n)
+	if (not safety_lock) and (self.radio_selected ~= n) then
 		safety_lock = true
 		-- get_ui():SwitchChannel(n)
 		self:radio_setVolume(0) -- set volume 0 to the previous channel
 		self.radio_selected = n
+		get_radio_data(self.object:id()).channel = n
 		--snd_click:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
-		self.snd_radio_mixdown[math.random(#self.snd_radio_mixdown)]:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
+		if self.radio_state then
+			self.snd_radio_mixdown[math.random(#self.snd_radio_mixdown)]:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
+		end
 		safety_lock = false
 
 		return true
@@ -325,30 +324,33 @@ function placeable_radio_binder:action_radio_ch(n) -- Rule: Switch to Channel (n
 	return false
 end
 
-function placeable_radio_binder:action_radio_v_down() -- Rule: Reduce the radio volume
-	if (radio_vol > vol_min) and self.radio_state and (not safety_lock) and (not self:is_snd_playing()) then
+function placeable_radio_wrapper:action_radio_v_down() -- Rule: Reduce the radio volume
+	if (self.radio_vol > vol_min) and self.radio_state and (not safety_lock) and (not self:is_snd_playing()) then
 		safety_lock = true
 		--snd_click:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
-		radio_vol = radio_vol - vol_step
-		self:radio_setVolume(radio_vol - psi_vol)
+		self.radio_vol = self.radio_vol - vol_step
+		get_radio_data(self.object:id()).vol = self.radio_vol
+		self:radio_setVolume(self.radio_vol - psi_vol)
 		safety_lock = false
 	end
 end
 
-function placeable_radio_binder:action_radio_v_up() -- Rule: Increase the radio volume
-	if (radio_vol < vol_max) and self.radio_state and (not safety_lock) and (not self:is_snd_playing()) then
+function placeable_radio_wrapper:action_radio_v_up() -- Rule: Increase the radio volume
+	if (self.radio_vol < vol_max) and self.radio_state and (not safety_lock) and (not self:is_snd_playing()) then
 		safety_lock = true
 		--snd_click:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
-		radio_vol = radio_vol + vol_step
-		self:radio_setVolume(radio_vol - psi_vol)
+		self.radio_vol = self.radio_vol + vol_step
+		get_radio_data(self.object:id()).vol = self.radio_vol
+		self:radio_setVolume(self.radio_vol - psi_vol)
 		safety_lock = false
 	end
 end
 
-function placeable_radio_binder:action_radio_stop() -- Rule: Stop the radio
+function placeable_radio_wrapper:action_radio_stop() -- Rule: Stop the radio
 	if self.radio_state and (not safety_lock) and (not self:is_snd_playing()) then
 		safety_lock = true
 		self.radio_state = false
+		get_radio_data(self.object:id()).state = false
 		--snd_click:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
 		self.snd_radio_off:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
 		self:radio_setVolume(0)
@@ -356,7 +358,7 @@ function placeable_radio_binder:action_radio_stop() -- Rule: Stop the radio
 	end
 end
 
-function placeable_radio_binder:action_radio_start() -- Rule: Start the radio
+function placeable_radio_wrapper:action_radio_start() -- Rule: Start the radio
 
 	if (not self.radio_state)
 	and (not safety_lock)
@@ -364,18 +366,19 @@ function placeable_radio_binder:action_radio_start() -- Rule: Start the radio
 	then
 		safety_lock = true
 		self.radio_state = true
+		get_radio_data(self.object:id()).state = true
 		--snd_click:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
 		self.snd_radio_on:play_at_pos(self.object, self.object:position(), 0, sound_object.s3d)
-		self:radio_setVolume(radio_vol - psi_vol)
+		self:radio_setVolume(self.radio_vol - psi_vol)
 		safety_lock = false
 	end
 end
 
 ----------------------------------------------------------------------------------------
 
-function placeable_radio_binder:is_snd_playing() -- Rule: check if some interacting sound is currently playing | it prevents any changes done by the player until that sound is over (no sound interfering)
+function placeable_radio_wrapper:is_snd_playing() -- Rule: check if some interacting sound is currently playing | it prevents any changes done by the player until that sound is over (no sound interfering)
 	if self.snd_radio_on:playing() or self.snd_radio_off:playing() then
-		return true	
+		return true
 	end
 	for j = 1, #self.snd_radio_mixdown do
 		if self.snd_radio_mixdown[j]:playing() then
@@ -385,21 +388,21 @@ function placeable_radio_binder:is_snd_playing() -- Rule: check if some interact
 	return false
 end
 
-function placeable_radio_binder:radio_setVolume(radio_vol) -- Rule: set volume for selected channel
+function placeable_radio_wrapper:radio_setVolume(radio_vol) -- Rule: set volume for selected channel
 	-- This might seem unnecessary at first glance since the volume get modified always through (actor_on_update) callback
-	-- but tests showed that volume changes slowly, not instantly. 
-	-- with bigger code snippets between the sound play and volume change, its even slower. 
+	-- but tests showed that volume changes slowly, not instantly.
+	-- with bigger code snippets between the sound play and volume change, its even slower.
 	-- This function make things faster for volume changes.
-	
+
 	if (self.radio_selected ~= 0) then
 		self.radio_ch[self.radio_selected][self.radio_now[self.radio_selected]].volume = radio_vol
 		self.radio_session[self.radio_selected][self.radio_session_now[self.radio_selected]].volume = radio_vol
 	end
 end
 
-function placeable_radio_binder:radio_pick(radio_index_i, number_of_tracks) -- Rule: pick a random index for radio channels, get rid of the picked index afterwards so it doesn't get chosen again until a new cycle is called
+function placeable_radio_wrapper:radio_pick(radio_index_i, number_of_tracks) -- Rule: pick a random index for radio channels, get rid of the picked index afterwards so it doesn't get chosen again until a new cycle is called
 	if (#radio_index_i == 0) then
-		for i=1,number_of_tracks do	
+		for i = 1,number_of_tracks do
 			radio_index_i[i] = i
 		end
 	end
@@ -407,20 +410,6 @@ function placeable_radio_binder:radio_pick(radio_index_i, number_of_tracks) -- R
 	local k = radio_index_i[j]
 	table.remove(radio_index_i, j)
 	return k
-end
-
-function placeable_radio_binder:get_playing_object(i) -- called from ph_sound to play current track on the radio on radio objects
-	local sound_obj = self.radio_session_out[i][self.radio_session_now[i]]
-	if (self.radio_session[i][self.radio_session_now[i]]:playing()) then
-		return sound_obj
-	end
-	
-	sound_obj = self.radio_ch_out[i][self.radio_now[i]]
-	if (self.radio_ch[i][self.radio_now[i]]:playing()) then
-		return sound_obj
-	end
-	
-	return
 end
 
 ------------------------------------------------------------
@@ -440,7 +429,7 @@ function UIFurnitureRadio:__init() super()
 
 	self.radio_display_ch = {}
 	-- for i=1,num_of_ch do
-	-- 	self.radio_display_ch[i] = false -- If true, it will display channel i red marker 
+	-- 	self.radio_display_ch[i] = false -- If true, it will display channel i red marker
 	-- end
 	self.frequency_min = 88
 	self.frequency_max = 110
@@ -453,12 +442,20 @@ function UIFurnitureRadio:__init() super()
 	self:InitCallbacks()
 end
 
-function UIFurnitureRadio:__finalize() 
+function UIFurnitureRadio:__finalize()
 	SINGLETON = nil
 end
 
 function UIFurnitureRadio:TestAndShow(obj_id)
-    self.obj_id = obj_id
+	self.obj_id = obj_id
+	local saved = get_radio_data(obj_id)
+	local ch = saved.channel or 1
+	self.list_channel:ClearList()
+	for i = 1,num_of_ch do
+		self.list_channel:AddItem(game.translate_string(radio_ch_names[i]), i)
+	end
+	self.list_channel:SetText(game.translate_string(radio_ch_names[ch]))
+	self.frequency = tonumber(radio_frequencies[ch]) or 88
 	self:ShowDialog(true)
 	Register_UI("UIFurnitureRadio","ui_radio_dialog")
 end
@@ -471,40 +468,30 @@ function UIFurnitureRadio:Pickup()
 	-- local item = alife():create(item_section, db.actor:position(), 1, db.actor:game_vertex_id(), db.actor:id())
 	-- get_object_by_id(item.id):set_condition(obj:binded_object().fuel)
 
+	local m_data = alife_storage_manager.get_state()
+	if m_data.hf_radios then
+		m_data.hf_radios[tostring(self.obj_id)] = nil
+	end
+
 	alife_release(obj)
 	self:Close()
 end
 
-function UIFurnitureRadio:InitControls() -- Rule: Prepare the UI	
+function UIFurnitureRadio:InitControls() -- Rule: Prepare the UI
 	local xml = CScriptXmlInit()
 	xml:ParseFile("ui_furniture_radio.xml")
-	
-	
+
+
 	-- Main frame
 	self:SetWndRect(Frect():set(0, 0, 1024, 768))
 	xml:InitFrame("background", self)
-	-- xml:InitFrame("frame1", self)
-	-- xml:InitFrame("frame2", self)
-	-- xml:InitFrame("frame3", self)
-	
-	-- xml:InitStatic("frame2:caption", self)
-	-- xml:InitStatic("frame3:caption", self)
-	
-	-- xml:InitStatic("interface_plyr", self)
-	
-	-- Text
-	-- self.playing_text = xml:InitStatic("playing", self):TextControl()
-	-- self.playlist_text = xml:InitStatic("playlist_state", self):TextControl()
-	-- self.time_text = xml:InitStatic("time_left", self):TextControl()
-	-- self.suffle_text = xml:InitStatic("suffle_state", self):TextControl()
-	-- self.loop_text = xml:InitStatic("loop_state", self):TextControl()
 
 	self.btn_pickup = xml:Init3tButton("btn_pickup", self)
 	self:Register(self.btn_pickup, "btn_pickup")
 
 	self.btn_close = xml:Init3tButton("btn_close", self)
 	self:Register(self.btn_close, "btn_close")
-	
+
 	-- Radio channels
 	self.frequency_bg = xml:InitStatic("interface_radio_bg", self)
 	self.frequency_needle = xml:InitStatic("interface_radio_needle", self.frequency_bg)
@@ -513,24 +500,24 @@ function UIFurnitureRadio:InitControls() -- Rule: Prepare the UI
 
 	self.list_channel = xml:InitComboBox("list_channel", self)
 	self:Register(self.list_channel, "list_channel")
-	
-	for i=1,num_of_ch do
+
+	for i = 1,num_of_ch do
 		self.list_channel:AddItem(game.translate_string(radio_ch_names[i]), i)
 	end
-	
+
 	local index = prevChannel or 1
 	self.list_channel:SetText(game.translate_string(radio_ch_names[index]))
-	
+
 	-- Radio buttons
 	self.btn_radio_v_down = xml:Init3tButton("btn_radio_v_down", self)
 	self:Register(self.btn_radio_v_down, "btn_radio_v_down")
-	
+
 	self.btn_radio_v_up = xml:Init3tButton("btn_radio_v_up", self)
 	self:Register(self.btn_radio_v_up, "btn_radio_v_up")
-		
+
 	self.btn_radio_stop = xml:Init3tButton("btn_radio_stop", self)
 	self:Register(self.btn_radio_stop, "btn_radio_stop")
-	
+
 	self.btn_radio_start = xml:Init3tButton("btn_radio_start", self)
 	self:Register(self.btn_radio_start, "btn_radio_start")
 end
@@ -552,42 +539,25 @@ end
 
 function UIFurnitureRadio:Update()	-- Rule: called automatically to update the PDA UI
 	CUIScriptWnd.Update(self)
-	
+
 	local pos = vector2():set(0, 0)
 	local range_freq = self.frequency_max - self.frequency_min
 	local percent = (self.frequency - self.frequency_min) / range_freq
 
 	local ui_range = self.frequency_max_x - self.frequency_min_x
-	pos.x = self.frequency_min_x + (ui_range * percent) - (self.frequency_needle:GetWidth()/2)
+	pos.x = self.frequency_min_x + (ui_range * percent) - (self.frequency_needle:GetWidth() / 2)
 	self.frequency_needle:SetWndPos(pos)
-
-	local needle_pos = self.frequency_needle:GetWndPos(pos)
 end
 
 function UIFurnitureRadio:SwitchChannel(freq)
 	self.frequency = freq
-	-- for i=1,num_of_ch do
-	-- 	if (i == n) then
-	-- 		self.radio_display_ch[i] = true
-	-- 	else
-	-- 		self.radio_display_ch[i] = false
-	-- 	end
-	-- end
 end
 
 function UIFurnitureRadio:OnKeyboard(dik, keyboard_action)
 	local res = CUIScriptWnd.OnKeyboard(self,dik,keyboard_action)
-	if (res == false) then
-		local bind = dik_to_bind(dik)
-		if keyboard_action == ui_events.WINDOW_KEY_PRESSED then
-		
-			if dik == DIK_keys.DIK_ESCAPE then
-				self:Close()
-			end
-
-		end
+	if (res == false) and (keyboard_action == ui_events.WINDOW_KEY_PRESSED) and (dik == DIK_keys.DIK_ESCAPE) then
+		self:Close()
 	end
-
 	return res
 end
 
@@ -596,69 +566,43 @@ function UIFurnitureRadio:Close()
 		self:HideDialog()
 	end
 	--self.object:give_info_portion("tutorial_sleep")
-	
+
 	Unregister_UI("UIFurnitureRadio")
 end
 
 -- Callbacks
 function UIFurnitureRadio:OnSelectChannel()
 	local channel_id = self.list_channel:CurrentID()
-	
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	local result = binder:action_radio_ch(channel_id)
+
+	local wrapper = bind_hf_base.get_wrapper(self.obj_id)
+	local result = wrapper:action_radio_ch(channel_id)
 	if result then
 		self:SwitchChannel(radio_frequencies[channel_id])
 		self.snd_click:play(db.actor, 0, sound_object.s2d)
 	end
 end
 
-function UIFurnitureRadio:On_Radio_Channel_1()
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	local result = binder:action_radio_ch(1)
-	if result then
-		self:SwitchChannel(1)
-		self.snd_click:play(db.actor, 0, sound_object.s2d)
-	end
-end
-
-function UIFurnitureRadio:On_Radio_Channel_2()
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	local result = binder:action_radio_ch(2)
-	if result then
-		self:SwitchChannel(2)
-		self.snd_click:play(db.actor, 0, sound_object.s2d)
-	end
-end
---< can be expanded for more channels >-- you need to make new function for each new channel
-
 function UIFurnitureRadio:On_Radio_Volume_Down()
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	binder:action_radio_v_down()
+	local wrapper = bind_hf_base.get_wrapper(self.obj_id)
+	wrapper:action_radio_v_down()
 	self.snd_click:play(db.actor, 0, sound_object.s2d)
-end	
+end
 
 function UIFurnitureRadio:On_Radio_Volume_Up()
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	binder:action_radio_v_up()
+	local wrapper = bind_hf_base.get_wrapper(self.obj_id)
+	wrapper:action_radio_v_up()
 	self.snd_click:play(db.actor, 0, sound_object.s2d)
 end
 
 function UIFurnitureRadio:On_Radio_Stop()
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	binder:action_radio_stop()
+	local wrapper = bind_hf_base.get_wrapper(self.obj_id)
+	wrapper:action_radio_stop()
 	self.snd_click:play(db.actor, 0, sound_object.s2d)
 end
 
 function UIFurnitureRadio:On_Radio_Start()
-	local obj = get_object_by_id(self.obj_id)
-	local binder = obj:binded_object()
-	binder:action_radio_start()
+	local wrapper = bind_hf_base.get_wrapper(self.obj_id)
+	wrapper:action_radio_start()
 	self.snd_click:play(db.actor, 0, sound_object.s2d)
 end
 
